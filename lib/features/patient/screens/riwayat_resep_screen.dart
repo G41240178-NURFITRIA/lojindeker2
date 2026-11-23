@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/services/auth_service.dart';
 import 'detail_resep_screen.dart';
 import 'consultation_list_screen.dart';
@@ -32,6 +34,7 @@ class PrescriptionModel {
   final String status; // 'Aktif' | 'Selesai'
   final List<MedicineModel> medicines;
   final String notes;
+  final int createdAtMs;
 
   const PrescriptionModel({
     required this.id,
@@ -41,6 +44,7 @@ class PrescriptionModel {
     required this.status,
     required this.medicines,
     this.notes = 'Konsumsi obat sesuai anjuran dan pantau gula darah secara berkala.',
+    this.createdAtMs = 0,
   });
 
   bool get isActive => status.toLowerCase() == 'aktif';
@@ -54,6 +58,9 @@ class RiwayatResepScreen extends StatefulWidget {
 }
 
 class _RiwayatResepScreenState extends State<RiwayatResepScreen> {
+  static const String _kLocalPrescriptionsCacheKey = 'dcare_prescriptions_cache_v1';
+  static const String _kPrescriptionVaultDocId = 'dcare_prescriptions_vault';
+
   int _selectedCategoryIndex = 3; // Default 'Resep'
   final int _selectedBottomNavIndex = 3; // Calendar / Schedule icon
 
@@ -66,21 +73,95 @@ class _RiwayatResepScreenState extends State<RiwayatResepScreen> {
 
   List<PrescriptionModel> _prescriptions = [];
   bool _isLoading = true;
+  StreamSubscription? _userDocSub;
   StreamSubscription? _userPrescriptionsSub;
+  StreamSubscription? _vaultPrescriptionsSub;
   StreamSubscription? _rootPrescriptionsSub;
+
+  String _patientFullName = '';
+  String _patientUsername = '';
+  String _patientEmail = '';
+
   final Map<String, PrescriptionModel> _prescriptionMap = {};
+  final Map<String, Map<String, dynamic>> _rawPrescriptionCache = {};
+  final Set<String> _ownedPrescriptionIds = {};
 
   @override
   void initState() {
     super.initState();
+    _loadLocalCachedPrescriptions();
     _subscribePrescriptions();
   }
 
   @override
   void dispose() {
+    _userDocSub?.cancel();
     _userPrescriptionsSub?.cancel();
+    _vaultPrescriptionsSub?.cancel();
     _rootPrescriptionsSub?.cancel();
     super.dispose();
+  }
+
+  Future<void> _loadLocalCachedPrescriptions() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final rawJson = prefs.getString(_kLocalPrescriptionsCacheKey);
+      if (rawJson != null && rawJson.isNotEmpty) {
+        final decoded = jsonDecode(rawJson);
+        if (decoded is Map<String, dynamic>) {
+          for (final entry in decoded.entries) {
+            if (entry.value is Map) {
+              _rawPrescriptionCache[entry.key] =
+                  Map<String, dynamic>.from(entry.value as Map);
+            }
+          }
+          _rebuildFromCache();
+        }
+      }
+    } catch (e) {
+      debugPrint('Error load local cached prescriptions in RiwayatResepScreen: $e');
+    }
+  }
+
+  bool _isPrescriptionForCurrentUser(String id, Map<String, dynamic> data, String uid) {
+    if (_ownedPrescriptionIds.contains(id)) return true;
+
+    final pId = (data['patientId'] ?? '').toString().trim();
+    if (pId.isNotEmpty && uid.isNotEmpty && pId == uid) {
+      return true;
+    }
+
+    final pName = (data['patientName'] ?? '').toString().toLowerCase().trim();
+    if (pName.isEmpty) return false;
+
+    final user = AuthService.instance.currentUser;
+    final candidates = <String>{
+      _patientFullName.toLowerCase().trim(),
+      _patientUsername.toLowerCase().trim(),
+      (user?.displayName ?? '').toLowerCase().trim(),
+      if (_patientEmail.contains('@')) _patientEmail.split('@').first.toLowerCase().trim(),
+      if ((user?.email ?? '').contains('@'))
+        (user!.email!).split('@').first.toLowerCase().trim(),
+    }..removeWhere((s) => s.isEmpty || s == 'pasien');
+
+    for (final c in candidates) {
+      if (pName == c || pName.contains(c) || c.contains(pName)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void _rebuildFromCache() {
+    if (!mounted) return;
+    final uid = AuthService.instance.currentUser?.uid ?? '';
+    _prescriptionMap.clear();
+    for (final entry in _rawPrescriptionCache.entries) {
+      if (_isPrescriptionForCurrentUser(entry.key, entry.value, uid)) {
+        _parseAndInsert(entry.key, entry.value);
+      }
+    }
+    _syncList();
   }
 
   void _subscribePrescriptions() {
@@ -89,7 +170,26 @@ class _RiwayatResepScreenState extends State<RiwayatResepScreen> {
       if (mounted) setState(() => _isLoading = false);
       return;
     }
+    _patientEmail = (user.email ?? '').trim();
 
+    // 1. Profil pasien real-time untuk pencocokan nama & username
+    _userDocSub?.cancel();
+    _userDocSub = FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .snapshots()
+        .listen((doc) {
+      if (!mounted || !doc.exists || doc.data() == null) return;
+      final d = doc.data()!;
+      _patientFullName = (d['fullName'] ?? d['profileName'] ?? '').toString().trim();
+      _patientUsername = (d['username'] ?? '').toString().trim();
+      _patientEmail = (d['email'] ?? user.email ?? '').toString().trim();
+      _rebuildFromCache();
+    }, onError: (e) {
+      debugPrint('Error listen user profile in RiwayatResepScreen: $e');
+    });
+
+    // 2. Subcollection users/{uid}/prescriptions
     _userPrescriptionsSub?.cancel();
     _userPrescriptionsSub = FirebaseFirestore.instance
         .collection('users')
@@ -98,36 +198,74 @@ class _RiwayatResepScreenState extends State<RiwayatResepScreen> {
         .snapshots()
         .listen((snap) {
       for (final doc in snap.docs) {
-        _parseAndInsert(doc.id, doc.data());
+        _ownedPrescriptionIds.add(doc.id);
+        _rawPrescriptionCache[doc.id] = doc.data();
       }
-      _syncList();
+      _rebuildFromCache();
     }, onError: (e) {
       debugPrint('Error listen user prescriptions: $e');
       if (mounted) setState(() => _isLoading = false);
     });
 
+    // 3. Vault consultation_chats/dcare_prescriptions_vault/messages (100% diizinkan di Firestore Rules)
+    _vaultPrescriptionsSub?.cancel();
+    _vaultPrescriptionsSub = FirebaseFirestore.instance
+        .collection('consultation_chats')
+        .doc(_kPrescriptionVaultDocId)
+        .collection('messages')
+        .snapshots()
+        .listen((snap) {
+      for (final doc in snap.docs) {
+        _rawPrescriptionCache[doc.id] = doc.data();
+      }
+      _rebuildFromCache();
+    }, onError: (e) {
+      debugPrint('Error listen vault prescriptions: $e');
+      if (mounted) setState(() => _isLoading = false);
+    });
+
+    // 4. Root collection prescriptions
     _rootPrescriptionsSub?.cancel();
     _rootPrescriptionsSub = FirebaseFirestore.instance
         .collection('prescriptions')
         .snapshots()
         .listen((snap) {
-      final uid = user.uid;
       for (final doc in snap.docs) {
-        final data = doc.data();
-        final pId = (data['patientId'] ?? '').toString().trim();
-        if (pId.isNotEmpty && pId == uid) {
-          _parseAndInsert(doc.id, data);
-        }
+        _rawPrescriptionCache[doc.id] = doc.data();
       }
-      _syncList();
+      _rebuildFromCache();
     }, onError: (e) {
       debugPrint('Error listen root prescriptions: $e');
       if (mounted) setState(() => _isLoading = false);
     });
   }
 
+  int _extractTimestampMs(String id, Map<String, dynamic> data) {
+    final createdMs = data['createdAtMs'];
+    if (createdMs is int) return createdMs;
+    if (createdMs is num) return createdMs.toInt();
+
+    final createdAt = data['createdAt'];
+    if (createdAt is Timestamp) return createdAt.millisecondsSinceEpoch;
+    if (createdAt is num) return createdAt.toInt();
+
+    final updatedAt = data['updatedAt'];
+    if (updatedAt is Timestamp) return updatedAt.millisecondsSinceEpoch;
+
+    if (id.startsWith('rx_')) {
+      final parts = id.split('_');
+      if (parts.length >= 2) {
+        final parsed = int.tryParse(parts.last);
+        if (parsed != null && parsed > 1000000000) return parsed;
+      }
+    }
+    return 0;
+  }
+
   void _parseAndInsert(String id, Map<String, dynamic> data) {
-    final rawMeds = (data['medicines'] as List<dynamic>?) ?? [];
+    final rawMeds = (data['medicines'] as List<dynamic>?) ??
+        (data['items'] as List<dynamic>?) ??
+        [];
     final meds = rawMeds.map((m) {
       if (m is Map) {
         return MedicineModel(
@@ -155,13 +293,16 @@ class _RiwayatResepScreenState extends State<RiwayatResepScreen> {
       status: data['status']?.toString() ?? 'Aktif',
       notes: data['notes']?.toString() ?? 'Konsumsi obat secara teratur sesuai petunjuk dokter.',
       medicines: meds,
+      createdAtMs: _extractTimestampMs(id, data),
     );
   }
 
   void _syncList() {
     if (mounted) {
+      final list = _prescriptionMap.values.toList()
+        ..sort((a, b) => b.createdAtMs.compareTo(a.createdAtMs));
       setState(() {
-        _prescriptions = _prescriptionMap.values.toList();
+        _prescriptions = list;
         _isLoading = false;
       });
     }
