@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../../models/app_user.dart';
+import '../../../services/user_repository.dart';
 import '../../../core/services/patient_chat_notification_service.dart';
 import '../../../core/services/consultation_booking_service.dart';
 import '../../../core/widgets/doctor_avatar_widget.dart';
@@ -48,6 +49,7 @@ class _ConsultationListScreenState extends State<ConsultationListScreen> {
   void initState() {
     super.initState();
     _doctorsStream = FirebaseFirestore.instance.collection('doctors').snapshots();
+    UserRepository.instance.cleanupGhostDoctorDocs();
     _listenPatientBookings();
     // Cek perubahan status unlock secara efisien (hanya setState jika benar-benar ada perubahan status jam)
     _checkUnlockTimer = Timer.periodic(const Duration(seconds: 10), (_) {
@@ -225,6 +227,18 @@ class _ConsultationListScreenState extends State<ConsultationListScreen> {
     }
   }
 
+  /// Validasi apakah dokumen di koleksi 'doctors' adalah profil dokter yang sah
+  /// (bukan dokumen anomali/ghost yang hanya berisi photoUrl/updatedAt tanpa nama).
+  bool _isValidDoctorDoc(Map<String, dynamic> data) {
+    final fullName = (data['fullName'] as String? ?? '').trim();
+    if (fullName.isEmpty) return false;
+    final role = (data['role'] as String? ?? '').toLowerCase().trim();
+    if (role.isNotEmpty && role != 'doctor' && role != 'dokter') {
+      return false;
+    }
+    return true;
+  }
+
   /// Membuat 2 huruf inisial dari nama lengkap
   String _initials(String fullName) {
     final parts = fullName.trim().split(RegExp(r'\s+'));
@@ -278,43 +292,17 @@ class _ConsultationListScreenState extends State<ConsultationListScreen> {
 
           final docs = snapshot.data?.docs ?? [];
 
-          List<AppUser> allDoctors = [];
-          if (docs.isNotEmpty) {
-            allDoctors = docs
-                .map((d) => AppUser.fromMap(
-                      d.data() as Map<String, dynamic>,
-                      d.id,
-                    ))
-                .toList();
-          } else {
-            // Default dokter terdaftar jika Firestore belum diisi dokter manual
-            allDoctors = const [
-              AppUser(
-                uid: 'doctor_yosua',
-                fullName: 'dr. Yosua',
-                username: 'yosua',
-                email: 'yosua@dcare.id',
-                phoneNumber: '081234567891',
-                dob: '1988-09-12',
-                role: AppRole.doctor,
-                specialization: 'Sp.A',
-                isActive: true,
-                schedule: 'Senin – Jumat (09:00 – 17:00)',
-              ),
-              AppUser(
-                uid: 'doctor_kaka',
-                fullName: 'Dr. Kaka Pratama',
-                username: 'kakapratama',
-                email: 'kaka@dcare.id',
-                phoneNumber: '081234567892',
-                dob: '1985-04-20',
-                role: AppRole.doctor,
-                specialization: 'Spesialis Penyakit Dalam',
-                isActive: true,
-                schedule: 'Senin – Jumat (08:30 – 16:30)',
-              ),
-            ];
-          }
+          // Hanya tampilkan dokter valid yang benar-benar terdaftar di Firestore
+          final List<AppUser> allDoctors = docs
+              .where((d) {
+                final data = d.data();
+                return data is Map<String, dynamic> && _isValidDoctorDoc(data);
+              })
+              .map((d) => AppUser.fromMap(
+                    d.data() as Map<String, dynamic>,
+                    d.id,
+                  ))
+              .toList();
 
           // ── Terapkan Filter & Search ──
           List<AppUser> filteredDoctors = allDoctors;
@@ -432,9 +420,11 @@ class _ConsultationListScreenState extends State<ConsultationListScreen> {
                               Text(
                                 _searchQuery.isNotEmpty
                                     ? 'Dokter tidak ditemukan'
-                                    : _filterIndex == 1
-                                        ? 'Tidak ada dokter yang aktif saat ini'
-                                        : 'Tidak ada dokter yang tidak aktif saat ini',
+                                    : allDoctors.isEmpty
+                                        ? 'Belum ada dokter terdaftar'
+                                        : _filterIndex == 1
+                                            ? 'Tidak ada dokter yang aktif saat ini'
+                                            : 'Tidak ada dokter yang tidak aktif saat ini',
                                 textAlign: TextAlign.center,
                                 style: GoogleFonts.poppins(
                                   fontSize: 14,

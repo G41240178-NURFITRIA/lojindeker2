@@ -50,8 +50,17 @@ class NotificationService {
         final androidImpl = _plugin
             .resolvePlatformSpecificImplementation<
                 AndroidFlutterLocalNotificationsPlugin>();
-        await androidImpl?.requestNotificationsPermission();
-        await androidImpl?.requestExactAlarmsPermission();
+
+        const AndroidNotificationChannel bgKeepAliveChannel =
+            AndroidNotificationChannel(
+          'dcare_background_keepalive',
+          'D-Care Layanan Latar Belakang',
+          description: 'Menjaga koneksi notifikasi chat selama sesi aktif',
+          importance: Importance.low,
+          playSound: false,
+          enableVibration: false,
+        );
+        await androidImpl?.createNotificationChannel(bgKeepAliveChannel);
 
         const AndroidNotificationChannel channel = AndroidNotificationChannel(
           'medication_alarm_channel',
@@ -84,6 +93,13 @@ class NotificationService {
           enableVibration: true,
         );
         await androidImpl?.createNotificationChannel(patientChatChannel);
+
+        try {
+          await androidImpl?.requestNotificationsPermission();
+          await androidImpl?.requestExactAlarmsPermission();
+        } catch (_) {
+          // Di background isolate tanpa Activity, permintaan izin bisa gagal — abaikan dengan aman.
+        }
       }
 
       _isInitialized = true;

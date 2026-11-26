@@ -6,12 +6,14 @@ import 'package:flutter/services.dart' show rootBundle;
 class HasilPrediksi {
   final String kelas;                       // label kelas dengan probabilitas tertinggi
   final Map<String, double> probabilitas;   // 0.0 - 1.0 untuk tiap kelas
-  final bool berisiko;                      // true jika kelas = Diabetes Melitus Tipe 2
+  final bool berisiko;                      // true jika kelas = Diabetes
 
   HasilPrediksi(this.kelas, this.probabilitas, this.berisiko);
 
   double get probabilitasDiabetes =>
-      probabilitas['Diabetes Melitus Tipe 2'] ?? 0.0;
+      probabilitas['Diabetes'] ??
+      probabilitas['Diabetes Melitus Tipe 2'] ??
+      0.0;
 }
 
 /// Categorical Naive Bayes yang parameternya dibaca dari model_nb_dcare.json
@@ -89,8 +91,10 @@ class NaiveBayesModel {
     final peta = <String, double>{
       for (var i = 0; i < kelas.length; i++) kelas[i]: prob[i],
     };
-    return HasilPrediksi(
-        kelas[idx], peta, kelas[idx] == 'Diabetes Melitus Tipe 2');
+    final kelasTerpilih = kelas[idx];
+    final isBerisiko = kelasTerpilih == 'Diabetes' ||
+        kelasTerpilih == 'Diabetes Melitus Tipe 2';
+    return HasilPrediksi(kelasTerpilih, peta, isBerisiko);
   }
 
   /// Umur (tahun) -> kelompok umur sesuai batas di JSON.

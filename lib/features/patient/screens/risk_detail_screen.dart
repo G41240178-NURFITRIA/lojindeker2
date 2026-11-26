@@ -157,7 +157,7 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
       if (nb.berisiko) {
         riskTitle = 'Risiko Tinggi ($persenStr%) : ';
         riskDescription =
-            'Hasil prediksi menunjukkan indikasi risiko Diabetes Melitus Tipe 2. Sangat disarankan berkonsultasi dengan dokter untuk pemeriksaan lebih lanjut.';
+            'Hasil prediksi menunjukkan indikasi risiko Diabetes. Sangat disarankan berkonsultasi dengan dokter untuk pemeriksaan lebih lanjut.';
         notifBgColor = const Color(0xFFFFEBEE);
         notifBorderColor = const Color(0xFFFFCDD2);
         notifIconColor = const Color(0xFFC62828);
@@ -165,7 +165,7 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
       } else {
         riskTitle = 'Risiko Rendah ($persenStr%) : ';
         riskDescription =
-            'Hasil prediksi menunjukkan Non Diabetes Melitus Tipe 2. Pertahankan gaya hidup sehat, olahraga rutin, dan pola makan seimbang.';
+            'Hasil prediksi menunjukkan Non Diabetes. Pertahankan gaya hidup sehat, olahraga rutin, dan pola makan seimbang.';
         notifBgColor = const Color(0xFFF1F8E9);
         notifBorderColor = const Color(0xFFC8E6C9);
         notifIconColor = const Color(0xFF2E7D32);
@@ -301,8 +301,8 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
                     : !(hasilPrediksiApi ?? '').toLowerCase().contains('rendah') &&
                       !(hasilPrediksiApi ?? '').toLowerCase().contains('tidak');
                 final String labelTampil = berisiko
-                    ? 'Prediksi: Berisiko Diabetes Melitus Tipe 2'
-                    : 'Prediksi: Non Diabetes Melitus Tipe 2';
+                    ? 'Prediksi: Berisiko Diabetes'
+                    : 'Prediksi: Non Diabetes';
 
                 return Container(
                   padding: const EdgeInsets.symmetric(

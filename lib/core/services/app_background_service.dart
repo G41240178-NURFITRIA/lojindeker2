@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../config/firebase_config.dart';
 import '../constants/session_config.dart';
 import 'notification_service.dart';
 
@@ -32,11 +33,13 @@ class AppBackgroundService {
       androidConfiguration: AndroidConfiguration(
         onStart: onStart,
         autoStart: false,
+        autoStartOnBoot: false,
         isForegroundMode: true,
         notificationChannelId: 'dcare_background_keepalive',
         initialNotificationTitle: 'D-Care Siaga Latar Belakang',
         initialNotificationContent: 'Memantau pesan masuk (sesi aktif 2 menit)...',
         foregroundServiceNotificationId: 99999,
+        foregroundServiceTypes: [AndroidForegroundType.dataSync],
       ),
       iosConfiguration: IosConfiguration(
         autoStart: false,
@@ -102,7 +105,9 @@ class AppBackgroundService {
 @pragma('vm:entry-point')
 void onStart(ServiceInstance service) async {
   try {
-    await Firebase.initializeApp();
+    if (Firebase.apps.isEmpty) {
+      await FirebaseConfig.initialize();
+    }
   } catch (_) {}
 
   final notificationService = NotificationService();
@@ -111,7 +116,6 @@ void onStart(ServiceInstance service) async {
   final prefs = await SharedPreferences.getInstance();
   String? currentUid = prefs.getString('dcare_bg_active_user_id');
   String? currentRole = prefs.getString('dcare_bg_active_user_role');
-  String? currentName = prefs.getString('dcare_bg_active_user_name');
 
   StreamSubscription? chatSubscription;
   final Map<String, String> lastKnownMessages = {};
@@ -119,7 +123,8 @@ void onStart(ServiceInstance service) async {
 
   void startFirestoreStream() {
     chatSubscription?.cancel();
-    if (currentUid == null || currentUid.isEmpty) return;
+    final uid = currentUid;
+    if (uid == null || uid.isEmpty) return;
 
     isFirstSnapshot = true;
 
@@ -127,7 +132,7 @@ void onStart(ServiceInstance service) async {
         .collection('consultation_chats')
         .snapshots()
         .listen((snapshot) {
-      final myUid = currentUid ?? '';
+      final myUid = uid;
       final myRole = currentRole ?? 'pasien';
 
       for (final doc in snapshot.docs) {
@@ -182,6 +187,7 @@ void onStart(ServiceInstance service) async {
   // Menghitung selisih waktu sejak aplikasi terakhir aktif / masuk background
   Timer.periodic(const Duration(seconds: 5), (timer) async {
     final updatedPrefs = await SharedPreferences.getInstance();
+    await updatedPrefs.reload();
     final bgTimeMs = updatedPrefs.getInt('dcare_session_background_entered_at');
     final lastActiveMs = updatedPrefs.getInt('dcare_session_last_active_at');
     final referenceMs = bgTimeMs ?? lastActiveMs;
@@ -205,7 +211,6 @@ void onStart(ServiceInstance service) async {
     if (event != null) {
       currentUid = event['uid'] as String?;
       currentRole = event['role'] as String?;
-      currentName = event['name'] as String?;
       startFirestoreStream();
     }
   });

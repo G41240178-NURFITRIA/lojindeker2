@@ -59,8 +59,8 @@
     ]
   },
   "kelas": [
-    "Diabetes Melitus Tipe 2",
-    "Non Diabetes Melitus Tipe 2"
+    "Diabetes",
+    "Non Diabetes"
   ],
   "alpha": 1.0,
   "log_prior": [

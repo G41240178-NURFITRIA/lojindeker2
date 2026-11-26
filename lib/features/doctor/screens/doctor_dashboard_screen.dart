@@ -365,17 +365,26 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
     }
 
     try {
-      // 1. Simpan ke koleksi doctors/{uid}
-      await FirebaseFirestore.instance.collection('doctors').doc(uid).set({
-        'photoUrl': newPhotoUrl ?? '',
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      final db = FirebaseFirestore.instance;
+      // 1. Perbarui koleksi doctors/{uid} hanya jika dokumen dokter sudah ada
+      final doctorRef = db.collection('doctors').doc(uid);
+      final doctorSnap = await doctorRef.get();
+      if (doctorSnap.exists) {
+        await doctorRef.update({
+          'photoUrl': newPhotoUrl ?? '',
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      }
 
-      // 2. Simpan juga ke koleksi users/{uid} jika ada
-      await FirebaseFirestore.instance.collection('users').doc(uid).set({
-        'photoUrl': newPhotoUrl ?? '',
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true)).catchError((_) {});
+      // 2. Sinkronkan ke koleksi users/{uid} HANYA jika dokumen sudah ada
+      final userRef = db.collection('users').doc(uid);
+      final userSnap = await userRef.get();
+      if (userSnap.exists) {
+        await userRef.update({
+          'photoUrl': newPhotoUrl ?? '',
+          'updatedAt': FieldValue.serverTimestamp(),
+        }).catchError((_) {});
+      }
 
       // 3. Sinkronkan ke consultation_chats terkait agar live chat pasien langsung terupdate
       final effectiveName = _doctorDisplayName.isNotEmpty ? _doctorDisplayName : widget.doctorName;

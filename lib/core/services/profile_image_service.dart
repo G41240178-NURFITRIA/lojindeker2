@@ -148,33 +148,50 @@ class ProfileImageService {
         : (user.displayName ?? '');
 
     try {
-      final batch = FirebaseFirestore.instance.batch();
+      final db = FirebaseFirestore.instance;
+      final userDocRef = db.collection('users').doc(uid);
+      final doctorDocRef = db.collection('doctors').doc(uid);
 
-      // 1. Simpan di koleksi users/{uid}
-      final userDocRef = FirebaseFirestore.instance.collection('users').doc(uid);
-      batch.set(
-        userDocRef,
-        {
+      final snaps = await Future.wait([
+        userDocRef.get(),
+        doctorDocRef.get(),
+      ]);
+      final userSnap = snaps[0];
+      final doctorSnap = snaps[1];
+
+      bool hasIdentity(Map<String, dynamic>? data) {
+        if (data == null) return false;
+        return ((data['fullName'] as String?) ?? '').trim().isNotEmpty ||
+            ((data['email'] as String?) ?? '').trim().isNotEmpty ||
+            ((data['username'] as String?) ?? '').trim().isNotEmpty;
+      }
+
+      final batch = db.batch();
+      bool hasWrite = false;
+
+      // 1. Perbarui koleksi users/{uid} HANYA jika dokumen pasien valid memang ada
+      if (userSnap.exists && hasIdentity(userSnap.data())) {
+        batch.update(userDocRef, {
           'photoUrl': newPhotoUrl ?? '',
           'updatedAt': FieldValue.serverTimestamp(),
-        },
-        SetOptions(merge: true),
-      );
+        });
+        hasWrite = true;
+      }
 
-      // 2. Simpan juga di koleksi doctors/{uid} jika akun dokter
-      final doctorDocRef = FirebaseFirestore.instance.collection('doctors').doc(uid);
-      batch.set(
-        doctorDocRef,
-        {
+      // 2. Perbarui koleksi doctors/{uid} HANYA jika dokumen dokter valid memang ada
+      if (doctorSnap.exists && hasIdentity(doctorSnap.data())) {
+        batch.update(doctorDocRef, {
           'photoUrl': newPhotoUrl ?? '',
           'updatedAt': FieldValue.serverTimestamp(),
-        },
-        SetOptions(merge: true),
-      );
+        });
+        hasWrite = true;
+      }
 
-      await batch.commit().catchError((e) {
-        debugPrint('⚠️ [ProfileImageService] Batch update user/doctor error: $e');
-      });
+      if (hasWrite) {
+        await batch.commit().catchError((e) {
+          debugPrint('⚠️ [ProfileImageService] Batch update user/doctor error: $e');
+        });
+      }
 
       // 3. Sinkronkan ke consultation_chats pasien
       try {

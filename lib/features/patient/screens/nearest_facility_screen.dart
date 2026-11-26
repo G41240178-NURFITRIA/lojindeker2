@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -14,8 +15,8 @@ import 'package:http/http.dart' as http;
 class FaskesItem {
   final String id;
   final String name;
-  final String type;       // Kategori tampilan
-  final String osmType;    // amenity value dari OSM
+  final String type; // Kategori tampilan
+  final String osmType; // amenity value dari OSM
   final String status;
   final Color statusColor;
   final IconData icon;
@@ -44,14 +45,19 @@ class FaskesItem {
   // Build dari elemen Overpass JSON
   factory FaskesItem.fromOverpass(Map<String, dynamic> el) {
     final tags = (el['tags'] as Map<String, dynamic>?) ?? {};
-    final lat = (el['lat'] as num?)?.toDouble() ??
-        (el['center']?['lat'] as num?)?.toDouble() ?? 0.0;
-    final lng = (el['lon'] as num?)?.toDouble() ??
-        (el['center']?['lon'] as num?)?.toDouble() ?? 0.0;
+    final lat =
+        (el['lat'] as num?)?.toDouble() ??
+        (el['center']?['lat'] as num?)?.toDouble() ??
+        0.0;
+    final lng =
+        (el['lon'] as num?)?.toDouble() ??
+        (el['center']?['lon'] as num?)?.toDouble() ??
+        0.0;
 
     final amenity = tags['amenity']?.toString() ?? '';
     final healthcare = tags['healthcare']?.toString() ?? '';
-    final rawName = tags['name']?.toString() ?? tags['name:id']?.toString() ?? '';
+    final rawName =
+        tags['name']?.toString() ?? tags['name:id']?.toString() ?? '';
     final nameLower = rawName.toLowerCase();
 
     // Tentukan tipe & icon
@@ -124,10 +130,14 @@ class FaskesItem {
 
   static String _defaultNameForType(String type) {
     switch (type) {
-      case 'Puskesmas': return 'Puskesmas';
-      case 'Rumah Sakit': return 'Rumah Sakit';
-      case 'Lab/Apotek': return 'Apotek / Lab';
-      default: return 'Klinik';
+      case 'Puskesmas':
+        return 'Puskesmas';
+      case 'Rumah Sakit':
+        return 'Rumah Sakit';
+      case 'Lab/Apotek':
+        return 'Apotek / Lab';
+      default:
+        return 'Klinik';
     }
   }
 }
@@ -149,7 +159,8 @@ class _OverpassService {
     final r = _radiusMeters;
 
     // Query Overpass QL yang dioptimalkan (menggunakan tag terindeks tanpa regex name lambat)
-    final query = '''
+    final query =
+        '''
 [out:json][timeout:15];
 (
   node["amenity"="hospital"](around:$r,$lat,$lng);
@@ -167,16 +178,19 @@ out center;
 
     for (final ep in _endpoints) {
       try {
-        final response = await http.post(
-          Uri.parse(ep),
-          headers: {
-            'User-Agent': 'LojinDekerApp/1.0 (Android; id.lojindeker.app)',
-            'Accept': 'application/json',
-          },
-          body: {'data': query},
-        ).timeout(const Duration(seconds: 12));
+        final response = await http
+            .post(
+              Uri.parse(ep),
+              headers: {
+                'User-Agent': 'LojinDekerApp/1.0 (Android; id.lojindeker.app)',
+                'Accept': 'application/json',
+              },
+              body: {'data': query},
+            )
+            .timeout(const Duration(seconds: 12));
 
-        if (response.statusCode == 200 && response.body.trim().startsWith('{')) {
+        if (response.statusCode == 200 &&
+            response.body.trim().startsWith('{')) {
           final data = jsonDecode(response.body) as Map<String, dynamic>;
           final elements = (data['elements'] as List<dynamic>?) ?? [];
 
@@ -186,7 +200,8 @@ out center;
           for (final el in elements) {
             try {
               final item = FaskesItem.fromOverpass(el as Map<String, dynamic>);
-              if (item.position.latitude == 0 && item.position.longitude == 0) continue;
+              if (item.position.latitude == 0 && item.position.longitude == 0)
+                continue;
               final key = item.name.toLowerCase().trim();
               if (seenNames.contains(key)) continue;
               seenNames.add(key);
@@ -395,7 +410,11 @@ out center;
     ];
 
     const distCalc = Distance();
-    final distToJember = distCalc.as(LengthUnit.Kilometer, center, const LatLng(-8.1576, 113.7229));
+    final distToJember = distCalc.as(
+      LengthUnit.Kilometer,
+      center,
+      const LatLng(-8.1576, 113.7229),
+    );
 
     if (distToJember <= 35) {
       return jemberFaskes;
@@ -478,7 +497,13 @@ class _NearestFacilityScreenState extends State<NearestFacilityScreen>
   late AnimationController _animCtrl;
   late Animation<double> _fadeAnim;
 
-  static const _categories = ['Semua', 'Puskesmas', 'RS', 'Klinik', 'Lab/Apotek'];
+  static const _categories = [
+    'Semua',
+    'Puskesmas',
+    'RS',
+    'Klinik',
+    'Lab/Apotek',
+  ];
 
   @override
   void initState() {
@@ -526,7 +551,8 @@ class _NearestFacilityScreenState extends State<NearestFacilityScreen>
       if (perm == LocationPermission.denied ||
           perm == LocationPermission.deniedForever) {
         setState(() {
-          _locationError = 'Izin lokasi ditolak. Buka pengaturan untuk mengaktifkan.';
+          _locationError =
+              'Izin lokasi ditolak. Buka pengaturan untuk mengaktifkan.';
           _loadingLocation = false;
         });
         return;
@@ -594,10 +620,12 @@ class _NearestFacilityScreenState extends State<NearestFacilityScreen>
   // ── Filter ──────────────────────────────────────────────
   List<FaskesItem> get _filtered {
     return _faskesList.where((f) {
-      final matchCat = _selectedCategory == 'Semua' ||
+      final matchCat =
+          _selectedCategory == 'Semua' ||
           (_selectedCategory == 'RS' && f.type == 'Rumah Sakit') ||
           f.type == _selectedCategory;
-      final matchSearch = _searchQuery.isEmpty ||
+      final matchSearch =
+          _searchQuery.isEmpty ||
           f.name.toLowerCase().contains(_searchQuery) ||
           f.type.toLowerCase().contains(_searchQuery);
       return matchCat && matchSearch;
@@ -674,14 +702,25 @@ class _NearestFacilityScreenState extends State<NearestFacilityScreen>
             onTap: () => Navigator.pop(context),
             borderRadius: BorderRadius.circular(12),
             child: Container(
-              width: 40, height: 40,
+              width: 40,
+              height: 40,
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: const Color(0xFFF8BBD0), width: 1.2),
-                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.06), blurRadius: 6, offset: const Offset(0, 2))],
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.06),
+                    blurRadius: 6,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
               ),
-              child: const Icon(Icons.arrow_back_ios_new_rounded, size: 18, color: Color(0xFFD81B60)),
+              child: const Icon(
+                Icons.arrow_back_ios_new_rounded,
+                size: 18,
+                color: Color(0xFFD81B60),
+              ),
             ),
           ),
           const SizedBox(width: 14),
@@ -690,8 +729,14 @@ class _NearestFacilityScreenState extends State<NearestFacilityScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Faskes Terdekat',
-                    style: GoogleFonts.poppins(fontSize: 17, fontWeight: FontWeight.w700, color: const Color(0xFF141414))),
+                Text(
+                  'Faskes Terdekat',
+                  style: GoogleFonts.poppins(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF141414),
+                  ),
+                ),
                 _buildStatusText(),
               ],
             ),
@@ -701,7 +746,8 @@ class _NearestFacilityScreenState extends State<NearestFacilityScreen>
             onTap: _loadingFaskes || _loadingLocation ? null : () => _init(),
             borderRadius: BorderRadius.circular(12),
             child: Container(
-              width: 38, height: 38,
+              width: 38,
+              height: 38,
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(12),
@@ -710,9 +756,16 @@ class _NearestFacilityScreenState extends State<NearestFacilityScreen>
               child: (_loadingLocation || _loadingFaskes)
                   ? const Padding(
                       padding: EdgeInsets.all(9),
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFD81B60)),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Color(0xFFD81B60),
+                      ),
                     )
-                  : const Icon(Icons.my_location_rounded, size: 20, color: Color(0xFFD81B60)),
+                  : const Icon(
+                      Icons.my_location_rounded,
+                      size: 20,
+                      color: Color(0xFFD81B60),
+                    ),
             ),
           ),
           const SizedBox(width: 8),
@@ -722,16 +775,23 @@ class _NearestFacilityScreenState extends State<NearestFacilityScreen>
             borderRadius: BorderRadius.circular(12),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 250),
-              width: 38, height: 38,
+              width: 38,
+              height: 38,
               decoration: BoxDecoration(
                 color: _showMap ? const Color(0xFFD81B60) : Colors.white,
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                  color: _showMap ? const Color(0xFFD81B60) : const Color(0xFFF8BBD0),
+                  color: _showMap
+                      ? const Color(0xFFD81B60)
+                      : const Color(0xFFF8BBD0),
                   width: 1.2,
                 ),
               ),
-              child: Icon(Icons.map_rounded, size: 20, color: _showMap ? Colors.white : const Color(0xFFD81B60)),
+              child: Icon(
+                Icons.map_rounded,
+                size: 20,
+                color: _showMap ? Colors.white : const Color(0xFFD81B60),
+              ),
             ),
           ),
         ],
@@ -741,24 +801,50 @@ class _NearestFacilityScreenState extends State<NearestFacilityScreen>
 
   Widget _buildStatusText() {
     if (_loadingLocation) {
-      return Text('Mendapatkan lokasi GPS…',
-          style: GoogleFonts.poppins(fontSize: 10.5, color: const Color(0xFF9E9E9E)));
+      return Text(
+        'Mendapatkan lokasi GPS…',
+        style: GoogleFonts.poppins(
+          fontSize: 10.5,
+          color: const Color(0xFF9E9E9E),
+        ),
+      );
     }
     if (_locationError.isNotEmpty) {
-      return Text(_locationError,
-          style: GoogleFonts.poppins(fontSize: 10.5, color: const Color(0xFFE57373)),
-          maxLines: 1, overflow: TextOverflow.ellipsis);
+      return Text(
+        _locationError,
+        style: GoogleFonts.poppins(
+          fontSize: 10.5,
+          color: const Color(0xFFE57373),
+        ),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      );
     }
     if (_loadingFaskes) {
-      return Text('Mencari faskes di sekitar Anda…',
-          style: GoogleFonts.poppins(fontSize: 10.5, color: const Color(0xFF1565C0)));
+      return Text(
+        'Mencari faskes di sekitar Anda…',
+        style: GoogleFonts.poppins(
+          fontSize: 10.5,
+          color: const Color(0xFF1565C0),
+        ),
+      );
     }
     if (_faskesList.isEmpty && _faskesError.isEmpty) {
-      return Text('Lokasi ditemukan ✓',
-          style: GoogleFonts.poppins(fontSize: 10.5, color: const Color(0xFF2E7D32)));
+      return Text(
+        'Lokasi ditemukan ✓',
+        style: GoogleFonts.poppins(
+          fontSize: 10.5,
+          color: const Color(0xFF2E7D32),
+        ),
+      );
     }
-    return Text('${_faskesList.length} faskes ditemukan dalam radius 5 km',
-        style: GoogleFonts.poppins(fontSize: 10.5, color: const Color(0xFF2E7D32)));
+    return Text(
+      '${_faskesList.length} faskes ditemukan dalam radius 5 km',
+      style: GoogleFonts.poppins(
+        fontSize: 10.5,
+        color: const Color(0xFF2E7D32),
+      ),
+    );
   }
 
   // ── Search bar ──────────────────────────────────────────
@@ -770,19 +856,42 @@ class _NearestFacilityScreenState extends State<NearestFacilityScreen>
           color: Colors.white,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: const Color(0xFFF8BBD0), width: 1.2),
-          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 8, offset: const Offset(0, 2))],
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.05),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
         ),
         child: TextField(
           controller: _searchController,
-          style: GoogleFonts.poppins(fontSize: 13, color: const Color(0xFF141414)),
+          style: GoogleFonts.poppins(
+            fontSize: 13,
+            color: const Color(0xFF141414),
+          ),
           decoration: InputDecoration(
             hintText: 'Cari puskesmas, klinik, RS, apotek…',
-            hintStyle: GoogleFonts.poppins(fontSize: 13, color: const Color(0xFF9E9E9E)),
-            prefixIcon: const Icon(Icons.search_rounded, color: Color(0xFFD81B60), size: 22),
+            hintStyle: GoogleFonts.poppins(
+              fontSize: 13,
+              color: const Color(0xFF9E9E9E),
+            ),
+            prefixIcon: const Icon(
+              Icons.search_rounded,
+              color: Color(0xFFD81B60),
+              size: 22,
+            ),
             suffixIcon: _searchQuery.isNotEmpty
                 ? IconButton(
-                    icon: const Icon(Icons.close_rounded, size: 18, color: Color(0xFF9E9E9E)),
-                    onPressed: () { _searchController.clear(); setState(() => _searchQuery = ''); },
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      size: 18,
+                      color: Color(0xFF9E9E9E),
+                    ),
+                    onPressed: () {
+                      _searchController.clear();
+                      setState(() => _searchQuery = '');
+                    },
                   )
                 : null,
             border: InputBorder.none,
@@ -811,19 +920,41 @@ class _NearestFacilityScreenState extends State<NearestFacilityScreen>
               borderRadius: BorderRadius.circular(20),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 220),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 6,
+                ),
                 decoration: BoxDecoration(
-                  gradient: sel ? const LinearGradient(colors: [Color(0xFFFF8DA1), Color(0xFFD81B60)]) : null,
+                  gradient: sel
+                      ? const LinearGradient(
+                          colors: [Color(0xFFFF8DA1), Color(0xFFD81B60)],
+                        )
+                      : null,
                   color: sel ? null : Colors.white,
                   borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: sel ? Colors.transparent : const Color(0xFFF8BBD0), width: 1.2),
-                  boxShadow: sel ? [BoxShadow(color: const Color(0xFFD81B60).withValues(alpha: 0.3), blurRadius: 6, offset: const Offset(0, 2))] : null,
+                  border: Border.all(
+                    color: sel ? Colors.transparent : const Color(0xFFF8BBD0),
+                    width: 1.2,
+                  ),
+                  boxShadow: sel
+                      ? [
+                          BoxShadow(
+                            color: const Color(0xFFD81B60)
+                                .withValues(alpha: 0.3),
+                            blurRadius: 6,
+                            offset: const Offset(0, 2),
+                          ),
+                        ]
+                      : null,
                 ),
-                child: Text(cat,
-                    style: GoogleFonts.poppins(
-                        fontSize: 12,
-                        fontWeight: sel ? FontWeight.w600 : FontWeight.w500,
-                        color: sel ? Colors.white : const Color(0xFF424242))),
+                child: Text(
+                  cat,
+                  style: GoogleFonts.poppins(
+                    fontSize: 12,
+                    fontWeight: sel ? FontWeight.w600 : FontWeight.w500,
+                    color: sel ? Colors.white : const Color(0xFF424242),
+                  ),
+                ),
               ),
             ),
           );
@@ -834,7 +965,8 @@ class _NearestFacilityScreenState extends State<NearestFacilityScreen>
 
   // ── Peta Nyata OpenStreetMap ────────────────────────────
   Widget _buildMap() {
-    final center = _userLocation ?? const LatLng(-6.2088, 106.8456); // Jakarta fallback
+    final center =
+        _userLocation ?? const LatLng(-6.2088, 106.8456); // Jakarta fallback
     final visibleMarkers = _filtered.take(50).toList();
 
     return Container(
@@ -842,7 +974,13 @@ class _NearestFacilityScreenState extends State<NearestFacilityScreen>
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(18),
-        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.15), blurRadius: 14, offset: const Offset(0, 5))],
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.15),
+            blurRadius: 14,
+            offset: const Offset(0, 5),
+          ),
+        ],
       ),
       clipBehavior: Clip.antiAlias,
       child: FlutterMap(
@@ -850,7 +988,9 @@ class _NearestFacilityScreenState extends State<NearestFacilityScreen>
         options: MapOptions(
           initialCenter: center,
           initialZoom: 14.5,
-          interactionOptions: const InteractionOptions(flags: InteractiveFlag.all),
+          interactionOptions: const InteractionOptions(
+            flags: InteractiveFlag.all,
+          ),
         ),
         children: [
           // Tile OSM
@@ -863,18 +1003,22 @@ class _NearestFacilityScreenState extends State<NearestFacilityScreen>
           // Marker faskes nyata
           if (visibleMarkers.isNotEmpty)
             MarkerLayer(
-              markers: visibleMarkers.map((f) => Marker(
-                point: f.position,
-                width: 40,
-                height: 46,
-                child: GestureDetector(
-                  onTap: () {
-                    setState(() => _selectedFaskes = f);
-                    _showRouteSheet(f);
-                  },
-                  child: _buildMarkerWidget(f),
-                ),
-              )).toList(),
+              markers: visibleMarkers
+                  .map(
+                    (f) => Marker(
+                      point: f.position,
+                      width: 40,
+                      height: 46,
+                      child: GestureDetector(
+                        onTap: () {
+                          setState(() => _selectedFaskes = f);
+                          _showRouteSheet(f);
+                        },
+                        child: _buildMarkerWidget(f),
+                      ),
+                    ),
+                  )
+                  .toList(),
             ),
 
           // Titik lokasi user
@@ -890,7 +1034,13 @@ class _NearestFacilityScreenState extends State<NearestFacilityScreen>
                       color: const Color(0xFF1976D2),
                       shape: BoxShape.circle,
                       border: Border.all(color: Colors.white, width: 3),
-                      boxShadow: [BoxShadow(color: const Color(0xFF1976D2).withValues(alpha: 0.5), blurRadius: 10, spreadRadius: 3)],
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFF1976D2).withValues(alpha: 0.5),
+                          blurRadius: 10,
+                          spreadRadius: 3,
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -903,15 +1053,27 @@ class _NearestFacilityScreenState extends State<NearestFacilityScreen>
               left: 10,
               bottom: 10,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(10),
-                  boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.1), blurRadius: 6)],
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.1),
+                      blurRadius: 6,
+                    ),
+                  ],
                 ),
                 child: Text(
                   '${_filtered.length} faskes',
-                  style: GoogleFonts.poppins(fontSize: 10.5, fontWeight: FontWeight.w600, color: const Color(0xFFD81B60)),
+                  style: GoogleFonts.poppins(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: const Color(0xFFD81B60),
+                  ),
                 ),
               ),
             ),
@@ -922,12 +1084,19 @@ class _NearestFacilityScreenState extends State<NearestFacilityScreen>
               child: Container(
                 color: Colors.white.withValues(alpha: 0.6),
                 child: const Center(
-                  child: CircularProgressIndicator(color: Color(0xFFD81B60), strokeWidth: 2.5),
+                  child: CircularProgressIndicator(
+                    color: Color(0xFFD81B60),
+                    strokeWidth: 2.5,
+                  ),
                 ),
               ),
             ),
 
-          const RichAttributionWidget(attributions: [TextSourceAttribution('© OpenStreetMap contributors')]),
+          const RichAttributionWidget(
+            attributions: [
+              TextSourceAttribution('© OpenStreetMap contributors'),
+            ],
+          ),
         ],
       ),
     );
@@ -935,7 +1104,9 @@ class _NearestFacilityScreenState extends State<NearestFacilityScreen>
 
   Widget _buildMarkerWidget(FaskesItem f) {
     final isSelected = _selectedFaskes?.id == f.id;
-    final color = isSelected ? const Color(0xFFAD1457) : const Color(0xFFD81B60);
+    final color = isSelected
+        ? const Color(0xFFAD1457)
+        : const Color(0xFFD81B60);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -947,11 +1118,20 @@ class _NearestFacilityScreenState extends State<NearestFacilityScreen>
             color: color,
             shape: BoxShape.circle,
             border: Border.all(color: Colors.white, width: 2),
-            boxShadow: [BoxShadow(color: color.withValues(alpha: 0.5), blurRadius: 8, offset: const Offset(0, 2))],
+            boxShadow: [
+              BoxShadow(
+                color: color.withValues(alpha: 0.5),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
           ),
           child: Icon(f.icon, color: Colors.white, size: isSelected ? 20 : 16),
         ),
-        CustomPaint(size: const Size(10, 6), painter: _PinTail(color: color)),
+        CustomPaint(
+          size: const Size(10, 6),
+          painter: _PinTail(color: color),
+        ),
       ],
     );
   }
@@ -1052,28 +1232,53 @@ class _NearestFacilityScreenState extends State<NearestFacilityScreen>
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             if (showLoader)
-              const CircularProgressIndicator(color: Color(0xFFD81B60), strokeWidth: 2.5)
+              const CircularProgressIndicator(
+                color: Color(0xFFD81B60),
+                strokeWidth: 2.5,
+              )
             else
               Icon(icon, size: 56, color: iconColor),
             const SizedBox(height: 16),
-            Text(title,
-                style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w600, color: const Color(0xFF424242)),
-                textAlign: TextAlign.center),
+            Text(
+              title,
+              style: GoogleFonts.poppins(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFF424242),
+              ),
+              textAlign: TextAlign.center,
+            ),
             const SizedBox(height: 6),
-            Text(subtitle,
-                style: GoogleFonts.poppins(fontSize: 12, color: const Color(0xFF9E9E9E)),
-                textAlign: TextAlign.center),
+            Text(
+              subtitle,
+              style: GoogleFonts.poppins(
+                fontSize: 12,
+                color: const Color(0xFF9E9E9E),
+              ),
+              textAlign: TextAlign.center,
+            ),
             if (actionLabel != null && onAction != null) ...[
               const SizedBox(height: 20),
               ElevatedButton.icon(
                 onPressed: onAction,
                 icon: const Icon(Icons.refresh_rounded, size: 16),
-                label: Text(actionLabel, style: GoogleFonts.poppins(fontWeight: FontWeight.w600, fontSize: 13)),
+                label: Text(
+                  actionLabel,
+                  style: GoogleFonts.poppins(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                  ),
+                ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFFD81B60),
                   foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 12,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
                   elevation: 0,
                 ),
               ),
@@ -1089,7 +1294,8 @@ class _NearestFacilityScreenState extends State<NearestFacilityScreen>
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (_) => _RouteBottomSheet(faskes: f, onRoute: () => _openMapsRoute(f)),
+      builder: (_) =>
+          _RouteBottomSheet(faskes: f, onRoute: () => _openMapsRoute(f)),
     );
   }
 }
@@ -1103,7 +1309,12 @@ class _FaskesCard extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onRoute;
 
-  const _FaskesCard({required this.faskes, required this.isSelected, required this.onTap, required this.onRoute});
+  const _FaskesCard({
+    required this.faskes,
+    required this.isSelected,
+    required this.onTap,
+    required this.onRoute,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1139,12 +1350,17 @@ class _FaskesCard extends StatelessWidget {
               children: [
                 // Ikon
                 Container(
-                  width: 50, height: 50,
+                  width: 50,
+                  height: 50,
                   decoration: BoxDecoration(
                     color: const Color(0xFFFCE4EC),
                     borderRadius: BorderRadius.circular(14),
                   ),
-                  child: Icon(faskes.icon, color: const Color(0xFFD81B60), size: 26),
+                  child: Icon(
+                    faskes.icon,
+                    color: const Color(0xFFD81B60),
+                    size: 26,
+                  ),
                 ),
                 const SizedBox(width: 14),
                 // Info
@@ -1152,22 +1368,46 @@ class _FaskesCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(faskes.name,
-                          style: GoogleFonts.poppins(fontSize: 13.5, fontWeight: FontWeight.w700, color: const Color(0xFF141414)),
-                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                      Text(
+                        faskes.name,
+                        style: GoogleFonts.poppins(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF141414),
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                       const SizedBox(height: 2),
-                      Text(faskes.type,
-                          style: GoogleFonts.poppins(fontSize: 11.5, color: const Color(0xFF757575))),
+                      Text(
+                        faskes.type,
+                        style: GoogleFonts.poppins(
+                          fontSize: 11.5,
+                          color: const Color(0xFF757575),
+                        ),
+                      ),
                       const SizedBox(height: 5),
                       Row(
                         children: [
-                          Container(width: 7, height: 7,
-                              decoration: BoxDecoration(color: faskes.statusColor, shape: BoxShape.circle)),
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: faskes.statusColor,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
                           const SizedBox(width: 5),
                           Flexible(
-                            child: Text(faskes.status,
-                                style: GoogleFonts.poppins(fontSize: 11, fontWeight: FontWeight.w500, color: faskes.statusColor),
-                                overflow: TextOverflow.ellipsis),
+                            child: Text(
+                              faskes.status,
+                              style: GoogleFonts.poppins(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                                color: faskes.statusColor,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ],
                       ),
@@ -1179,28 +1419,67 @@ class _FaskesCard extends StatelessWidget {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    Row(mainAxisSize: MainAxisSize.min, children: [
-                      const Icon(Icons.place_rounded, size: 13, color: Color(0xFFD81B60)),
-                      const SizedBox(width: 2),
-                      Text(faskes.distanceLabel,
-                          style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600, color: const Color(0xFFD81B60))),
-                    ]),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.place_rounded,
+                          size: 13,
+                          color: Color(0xFFD81B60),
+                        ),
+                        const SizedBox(width: 2),
+                        Text(
+                          faskes.distanceLabel,
+                          style: GoogleFonts.poppins(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFFD81B60),
+                          ),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 8),
                     InkWell(
                       onTap: onRoute,
                       borderRadius: BorderRadius.circular(10),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(colors: [Color(0xFFFF8DA1), Color(0xFFD81B60)]),
-                          borderRadius: BorderRadius.circular(10),
-                          boxShadow: [BoxShadow(color: const Color(0xFFD81B60).withValues(alpha: 0.3), blurRadius: 6, offset: const Offset(0, 2))],
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 7,
                         ),
-                        child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          const Icon(Icons.near_me_rounded, size: 13, color: Colors.white),
-                          const SizedBox(width: 4),
-                          Text('Rute', style: GoogleFonts.poppins(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.white)),
-                        ]),
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            colors: [Color(0xFFFF8DA1), Color(0xFFD81B60)],
+                          ),
+                          borderRadius: BorderRadius.circular(10),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFFD81B60)
+                                  .withValues(alpha: 0.3),
+                              blurRadius: 6,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.near_me_rounded,
+                              size: 13,
+                              color: Colors.white,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'Rute',
+                              style: GoogleFonts.poppins(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ],
@@ -1223,10 +1502,15 @@ class _PinTail extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     canvas.drawPath(
-      Path()..moveTo(0, 0)..lineTo(size.width / 2, size.height)..lineTo(size.width, 0)..close(),
+      Path()
+        ..moveTo(0, 0)
+        ..lineTo(size.width / 2, size.height)
+        ..lineTo(size.width, 0)
+        ..close(),
       Paint()..color = color,
     );
   }
+
   @override
   bool shouldRepaint(covariant CustomPainter _) => false;
 }
@@ -1251,21 +1535,56 @@ class _RouteBottomSheet extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Center(child: Container(width: 40, height: 4,
-              decoration: BoxDecoration(color: const Color(0xFFF8BBD0), borderRadius: BorderRadius.circular(2)))),
+          Center(
+            child: Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8BBD0),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
           const SizedBox(height: 20),
-          Row(children: [
-            Container(padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: const Color(0xFFFCE4EC), borderRadius: BorderRadius.circular(12)),
-                child: Icon(faskes.icon, color: const Color(0xFFD81B60), size: 24)),
-            const SizedBox(width: 14),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(faskes.name,
-                  style: GoogleFonts.poppins(fontSize: 15, fontWeight: FontWeight.w700, color: const Color(0xFF141414))),
-              Text('${faskes.type} · ${faskes.distanceLabel}',
-                  style: GoogleFonts.poppins(fontSize: 12, color: const Color(0xFF757575))),
-            ])),
-          ]),
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFCE4EC),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  faskes.icon,
+                  color: const Color(0xFFD81B60),
+                  size: 24,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      faskes.name,
+                      style: GoogleFonts.poppins(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF141414),
+                      ),
+                    ),
+                    Text(
+                      '${faskes.type} · ${faskes.distanceLabel}',
+                      style: GoogleFonts.poppins(
+                        fontSize: 12,
+                        color: const Color(0xFF757575),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 14),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -1274,13 +1593,29 @@ class _RouteBottomSheet extends StatelessWidget {
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: const Color(0xFFC8E6C9)),
             ),
-            child: Row(children: [
-              Container(width: 8, height: 8,
-                  decoration: BoxDecoration(color: faskes.statusColor, shape: BoxShape.circle)),
-              const SizedBox(width: 8),
-              Flexible(child: Text(faskes.status,
-                  style: GoogleFonts.poppins(fontSize: 12.5, fontWeight: FontWeight.w600, color: faskes.statusColor))),
-            ]),
+            child: Row(
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: faskes.statusColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    faskes.status,
+                    style: GoogleFonts.poppins(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: faskes.statusColor,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 18),
           _row(Icons.directions_walk_rounded, 'Berjalan kaki', _walkTime()),
@@ -1290,15 +1625,25 @@ class _RouteBottomSheet extends StatelessWidget {
           SizedBox(
             width: double.infinity,
             child: ElevatedButton.icon(
-              onPressed: () { Navigator.pop(context); onRoute(); },
+              onPressed: () {
+                Navigator.pop(context);
+                onRoute();
+              },
               icon: const Icon(Icons.near_me_rounded, size: 18),
-              label: Text('Buka di Google Maps',
-                  style: GoogleFonts.poppins(fontWeight: FontWeight.w700, fontSize: 13.5)),
+              label: Text(
+                'Buka di Google Maps',
+                style: GoogleFonts.poppins(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13.5,
+                ),
+              ),
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFFD81B60),
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
                 elevation: 0,
               ),
             ),
@@ -1309,15 +1654,36 @@ class _RouteBottomSheet extends StatelessWidget {
   }
 
   Widget _row(IconData icon, String label, String time) {
-    return Row(children: [
-      Container(width: 36, height: 36,
-          decoration: BoxDecoration(color: const Color(0xFFFCE4EC), borderRadius: BorderRadius.circular(10)),
-          child: Icon(icon, color: const Color(0xFFD81B60), size: 20)),
-      const SizedBox(width: 12),
-      Text(label, style: GoogleFonts.poppins(fontSize: 12.5, color: const Color(0xFF424242))),
-      const Spacer(),
-      Text(time, style: GoogleFonts.poppins(fontSize: 12.5, fontWeight: FontWeight.w600, color: const Color(0xFFD81B60))),
-    ]);
+    return Row(
+      children: [
+        Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(
+            color: const Color(0xFFFCE4EC),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(icon, color: const Color(0xFFD81B60), size: 20),
+        ),
+        const SizedBox(width: 12),
+        Text(
+          label,
+          style: GoogleFonts.poppins(
+            fontSize: 12.5,
+            color: const Color(0xFF424242),
+          ),
+        ),
+        const Spacer(),
+        Text(
+          time,
+          style: GoogleFonts.poppins(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: const Color(0xFFD81B60),
+          ),
+        ),
+      ],
+    );
   }
 
   String _walkTime() {

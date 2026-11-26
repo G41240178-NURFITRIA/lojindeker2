@@ -19,7 +19,13 @@ class UserRepository {
       try {
         final doc = await _db.collection(role.collection).doc(uid).get();
         if (doc.exists && doc.data() != null) {
-          return AppUser.fromMap(doc.data()!, uid);
+          final data = doc.data()!;
+          final hasIdentity =
+              ((data['fullName'] as String?) ?? '').trim().isNotEmpty ||
+              ((data['email'] as String?) ?? '').trim().isNotEmpty ||
+              ((data['username'] as String?) ?? '').trim().isNotEmpty;
+          if (!hasIdentity) continue;
+          return AppUser.fromMap(data, uid);
         }
       } catch (e) {
         debugPrint('⚠️ [UserRepository] findByUid check ${role.collection}: $e');
@@ -232,13 +238,45 @@ class UserRepository {
     });
   }
 
+  /// Bersihkan dokumen anomali/ghost di koleksi 'doctors' yang tidak memiliki
+  /// identitas dokter sama sekali (fullName, username, email, dan role kosong),
+  /// misalnya akibat bug lama simpan foto profil pasien ke koleksi doctors.
+  /// Aman: tidak akan pernah menghapus dokter valid yang terdaftar di database.
+  Future<int> cleanupGhostDoctorDocs() async {
+    int deletedCount = 0;
+    try {
+      final snap = await _db.collection('doctors').get();
+      for (final doc in snap.docs) {
+        final data = doc.data();
+        final fullName = (data['fullName'] as String? ?? '').trim();
+        final username = (data['username'] as String? ?? '').trim();
+        final email = (data['email'] as String? ?? '').trim();
+        final role = (data['role'] as String? ?? '').trim();
+
+        final isGhostDoc =
+            fullName.isEmpty && username.isEmpty && email.isEmpty && role.isEmpty;
+        if (isGhostDoc) {
+          await doc.reference.delete();
+          deletedCount++;
+          debugPrint('🧹 [UserRepository] Menghapus dokumen anomali doctors/${doc.id}');
+        }
+      }
+    } catch (e) {
+      debugPrint('⚠️ [UserRepository] cleanupGhostDoctorDocs error: $e');
+    }
+    return deletedCount;
+  }
+
   /// Perbarui jadwal konsultasi online dokter
   Future<void> updateDoctorSchedule(String uid, String schedule) async {
-    // 1. Simpan langsung ke koleksi 'doctors' utama
-    await _db.collection('doctors').doc(uid).set({
-      'schedule': schedule,
-      'updatedAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
+    // 1. Perbarui koleksi 'doctors' utama hanya jika dokumen dokter sudah ada
+    final doctorDoc = await _db.collection('doctors').doc(uid).get();
+    if (doctorDoc.exists) {
+      await doctorDoc.reference.update({
+        'schedule': schedule,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    }
 
     // 2. Sinkronkan ke 'users' jika dokumen tersebut ada (tanpa memicu kegagalan transaksi)
     try {
@@ -254,10 +292,13 @@ class UserRepository {
 
   /// Perbarui foto profil dokter
   Future<void> updateDoctorPhoto(String uid, String? photoUrl) async {
-    await _db.collection('doctors').doc(uid).set({
-      'photoUrl': photoUrl ?? '',
-      'updatedAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
+    final doctorDoc = await _db.collection('doctors').doc(uid).get();
+    if (doctorDoc.exists) {
+      await doctorDoc.reference.update({
+        'photoUrl': photoUrl ?? '',
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    }
   }
 
   // ─── Daftar Pasien / Pengguna ─────────────────────────────────────
