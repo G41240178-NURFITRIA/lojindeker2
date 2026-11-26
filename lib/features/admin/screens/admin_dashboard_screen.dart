@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/services/admin_activity_service.dart';
@@ -365,11 +364,27 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         onTap: () => _showKelolaPenggunaSheet(context),
                       ),
                       const SizedBox(height: 10),
-                      _buildManagementTile(
-                        iconWidget: const _ArticlesOutlineIcon(color: Colors.white, size: 18),
-                        title: 'Kelola Artikel Edukasi',
-                        subtitle: '${educationalArticles.where((a) => !_deletedBuiltinIds.contains(a.id)).length + _adminArticles.length} artikel aktif',
-                        onTap: () => _showKelolaArtikelSheet(context),
+                      Builder(
+                        builder: (context) {
+                          final builtinCount = educationalArticles
+                              .where((a) => !_deletedBuiltinIds.contains(a.id))
+                              .length;
+                          final adminTextCount =
+                              _adminArticles.where((a) => !a.isVideo).length;
+                          final videoCount =
+                              _adminArticles.where((a) => a.isVideo).length;
+                          final totalArtikel = builtinCount + adminTextCount;
+                          final subtitleText = videoCount > 0
+                              ? '$totalArtikel artikel • $videoCount video YT'
+                              : '$totalArtikel artikel • Video YT';
+                          return _buildManagementTile(
+                            iconWidget: const _ArticlesOutlineIcon(
+                                color: Colors.white, size: 18),
+                            title: 'Kelola Edukasi (Artikel & YT)',
+                            subtitle: subtitleText,
+                            onTap: () => _showKelolaArtikelSheet(context),
+                          );
+                        },
                       ),
                       const SizedBox(height: 10),
                       StreamBuilder<List<AppUser>>(
@@ -1584,13 +1599,31 @@ class _KelolaArtikelModalContent extends StatefulWidget {
 }
 
 class _KelolaArtikelModalContentState extends State<_KelolaArtikelModalContent> {
+  String _contentFilter = 'all'; // 'all' | 'article' | 'video'
 
-  void _showTambahArtikelForm() => _showArticleForm();
+  void _showTambahArtikelForm() => _showArticleForm(initialIsVideo: false);
+  void _showTambahVideoForm() => _showArticleForm(initialIsVideo: true);
 
-  void _showArticleForm({AdminArticleModel? articleToEdit}) {
+  void _showArticleForm({
+    AdminArticleModel? articleToEdit,
+    bool initialIsVideo = false,
+  }) {
     final isEditing = articleToEdit != null;
-    final urlCtrl = TextEditingController(text: articleToEdit?.sourceUrl ?? '');
-    final initialImg = (articleToEdit?.imageUrl ?? '').trim();
+    final bool isVideoMode = articleToEdit?.isVideo ?? initialIsVideo;
+
+    final urlCtrl = TextEditingController(
+      text: isVideoMode ? '' : (articleToEdit?.sourceUrl ?? ''),
+    );
+    final youtubeUrlCtrl = TextEditingController(
+      text: isVideoMode
+          ? (articleToEdit?.youtubeUrl.isNotEmpty == true
+              ? articleToEdit!.youtubeUrl
+              : (articleToEdit?.sourceUrl ?? ''))
+          : '',
+    );
+    String detectedVideoId = articleToEdit?.youtubeVideoId ?? '';
+
+    final initialImg = (articleToEdit?.effectiveImageUrl ?? '').trim();
     final imageUrlCtrl = TextEditingController(
       text: initialImg.startsWith('http') ? initialImg : '',
     );
@@ -1600,30 +1633,84 @@ class _KelolaArtikelModalContentState extends State<_KelolaArtikelModalContent> 
     final titleCtrl = TextEditingController(text: articleToEdit?.title ?? '');
     final subtitleCtrl = TextEditingController(text: articleToEdit?.subtitle ?? '');
     final contentCtrl = TextEditingController(text: articleToEdit?.content ?? '');
-    final reviewerCtrl = TextEditingController(text: articleToEdit?.reviewer ?? '');
     bool isFetchingUrl = false;
     bool hasAttemptedImageFetch = false;
     bool imageFetchFailed = false;
     Timer? urlDebounceTimer;
     String lastAutoFetchedUrl = '';
-    final List<String> doctorOptions = ['Lainnya (Ketik Manual)'];
-    String selectedDoctor = 'Lainnya (Ketik Manual)';
-    if (articleToEdit != null && (articleToEdit.reviewer).isNotEmpty) {
-      final existingReviewer = articleToEdit.reviewer.trim();
-      selectedDoctor = existingReviewer;
-      doctorOptions.insert(0, existingReviewer);
-    }
-    bool hasFetchedDoctors = false;
     String selectedCategory = articleToEdit?.category ?? 'Pola Makan';
-    String selectedReadTime = articleToEdit?.readTime ?? '3 menit baca';
 
-    const categories = ['Pola Makan', 'Olahraga', 'Pengobatan', 'Gaya Hidup', 'Psikologi', 'Pencegahan', 'Umum'];
+    const categories = [
+      'Pola Makan',
+      'Olahraga',
+      'Pengobatan',
+      'Gaya Hidup',
+      'Psikologi',
+      'Pencegahan',
+      'Umum',
+    ];
     if (!categories.contains(selectedCategory)) {
       selectedCategory = 'Pola Makan';
     }
-    const readTimes = ['2 menit baca', '3 menit baca', '4 menit baca', '5 menit baca', '7 menit baca', '10 menit baca'];
-    if (!readTimes.contains(selectedReadTime)) {
-      selectedReadTime = '3 menit baca';
+
+    Future<void> handleFetchYoutube(
+      BuildContext ctx,
+      void Function(VoidCallback) setModalState, {
+      bool showToast = true,
+    }) async {
+      final raw = youtubeUrlCtrl.text.trim();
+      final vid = ArticleService.extractYoutubeVideoId(raw);
+      if (vid == null || vid.isEmpty) {
+        if (showToast && ctx.mounted) {
+          ScaffoldMessenger.of(ctx).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Link YouTube tidak valid. Contoh: https://youtu.be/... atau https://www.youtube.com/watch?v=...',
+                style: GoogleFonts.poppins(fontSize: 12),
+              ),
+              backgroundColor: Colors.red.shade700,
+            ),
+          );
+        }
+        return;
+      }
+
+      urlDebounceTimer?.cancel();
+      lastAutoFetchedUrl = raw;
+      setModalState(() {
+        isFetchingUrl = true;
+        detectedVideoId = vid;
+      });
+
+      final meta = await ArticleService.instance.fetchYoutubeMetadata(raw);
+      if (!ctx.mounted) return;
+      setModalState(() => isFetchingUrl = false);
+
+      if (meta != null) {
+        hasAttemptedImageFetch = true;
+        imageFetchFailed = false;
+        detectedVideoId = vid;
+        if (meta.title.isNotEmpty) titleCtrl.text = meta.title;
+        if (meta.author.isNotEmpty) authorCtrl.text = meta.author;
+        if (meta.sourceName.isNotEmpty) sourceNameCtrl.text = meta.sourceName;
+        if (subtitleCtrl.text.trim().isEmpty && meta.summary.isNotEmpty) {
+          subtitleCtrl.text = meta.summary;
+        }
+        imageUrlCtrl.text = meta.imageUrl;
+        setModalState(() {});
+
+        if (showToast && ctx.mounted) {
+          ScaffoldMessenger.of(ctx).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Berhasil mengambil data & thumbnail video YouTube!',
+                style: GoogleFonts.poppins(fontSize: 12),
+              ),
+              backgroundColor: const Color(0xFF2E7D32),
+            ),
+          );
+        }
+      }
     }
 
     showModalBottomSheet(
@@ -1632,29 +1719,6 @@ class _KelolaArtikelModalContentState extends State<_KelolaArtikelModalContent> 
       backgroundColor: Colors.transparent,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) {
-          if (!hasFetchedDoctors) {
-            hasFetchedDoctors = true;
-            FirebaseFirestore.instance.collection('doctors').get().then((snap) {
-              bool changed = false;
-              for (final doc in snap.docs) {
-                final data = doc.data();
-                final name = (data['fullName'] as String?)?.trim() ?? '';
-                final spec = (data['specialty'] as String?)?.trim() ?? '';
-                final label = spec.isNotEmpty ? '$name, $spec' : name;
-                if (label.isNotEmpty && !doctorOptions.contains(label)) {
-                  doctorOptions.insert(doctorOptions.length - 1, label);
-                  changed = true;
-                }
-              }
-              if (selectedDoctor == 'Lainnya (Ketik Manual)' && doctorOptions.length > 1) {
-                selectedDoctor = doctorOptions.first;
-                changed = true;
-              }
-              if (changed && ctx.mounted) {
-                setModalState(() {});
-              }
-            }).catchError((_) {});
-          }
           return Padding(
           padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
           child: Container(
@@ -1664,9 +1728,9 @@ class _KelolaArtikelModalContentState extends State<_KelolaArtikelModalContent> 
             ),
             child: DraggableScrollableSheet(
               expand: false,
-              initialChildSize: 0.9,
+              initialChildSize: 0.92,
               minChildSize: 0.6,
-              maxChildSize: 0.95,
+              maxChildSize: 0.96,
               builder: (_, sc) => Column(
                 children: [
                   Center(
@@ -1683,12 +1747,14 @@ class _KelolaArtikelModalContentState extends State<_KelolaArtikelModalContent> 
                         Container(
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFFCE4EC),
+                            color: isVideoMode ? const Color(0xFFFFEBEE) : const Color(0xFFFCE4EC),
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: Icon(
-                            isEditing ? Icons.edit_note_rounded : Icons.add_circle_rounded,
-                            color: const Color(0xFFD81B60),
+                            isVideoMode
+                                ? Icons.smart_display_rounded
+                                : (isEditing ? Icons.edit_note_rounded : Icons.add_circle_rounded),
+                            color: isVideoMode ? const Color(0xFFE53935) : const Color(0xFFD81B60),
                             size: 22,
                           ),
                         ),
@@ -1698,13 +1764,17 @@ class _KelolaArtikelModalContentState extends State<_KelolaArtikelModalContent> 
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                isEditing ? 'Edit Artikel Edukasi' : 'Tambah Artikel Baru',
+                                isVideoMode
+                                    ? (isEditing ? 'Edit Video YouTube' : 'Tambah Video YouTube')
+                                    : (isEditing ? 'Edit Artikel Edukasi' : 'Tambah Artikel Baru'),
                                 style: GoogleFonts.poppins(fontSize: 16, fontWeight: FontWeight.w700),
                               ),
                               Text(
-                                isEditing
-                                    ? 'Perubahan otomatis tersinkronisasi real-time ke pasien'
-                                    : 'Artikel baru akan langsung tampil ke seluruh pengguna',
+                                isVideoMode
+                                    ? 'Video akan diputar langsung di dalam aplikasi D-Care'
+                                    : (isEditing
+                                        ? 'Perubahan otomatis tersinkronisasi real-time ke pasien'
+                                        : 'Artikel baru akan langsung tampil ke seluruh pengguna'),
                                 style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF757575)),
                               ),
                             ],
@@ -1722,135 +1792,314 @@ class _KelolaArtikelModalContentState extends State<_KelolaArtikelModalContent> 
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // ── FITUR AMBIL DARI URL OTOMATIS ──
-                          Container(
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFCF8F9),
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(color: const Color(0xFFF8BBD0), width: 1.2),
-                              boxShadow: const [
-                                BoxShadow(color: Color(0x0A000000), blurRadius: 6, offset: Offset(0, 2)),
-                              ],
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    const Icon(Icons.auto_awesome_rounded, size: 20, color: Color(0xFFD81B60)),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      'Impor Otomatis dari URL Website',
-                                      style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w700, color: const Color(0xFFD81B60)),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  'Masukkan link artikel (Kemenkes, Alodokter, Halodoc, dll.). Sistem akan menarik judul, gambar, dan ringkasan secara otomatis.',
-                                  style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF616161), height: 1.35),
-                                ),
-                                const SizedBox(height: 10),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: TextField(
-                                        controller: urlCtrl,
-                                        style: GoogleFonts.poppins(fontSize: 12),
-                                        onChanged: (val) {
-                                          final trimmed = val.trim();
-                                          urlDebounceTimer?.cancel();
-                                          if ((trimmed.startsWith('http://') || trimmed.startsWith('https://')) &&
-                                              trimmed.length > 15 &&
-                                              trimmed != lastAutoFetchedUrl &&
-                                              !isFetchingUrl) {
-                                            urlDebounceTimer = Timer(const Duration(milliseconds: 650), () async {
-                                              if (!ctx.mounted || isFetchingUrl) return;
-                                              lastAutoFetchedUrl = trimmed;
-                                              setModalState(() => isFetchingUrl = true);
-                                              final meta = await ArticleService.instance.fetchMetadataFromUrl(trimmed);
-                                              if (!ctx.mounted) return;
-                                              setModalState(() => isFetchingUrl = false);
-                                              if (meta != null) {
-                                                hasAttemptedImageFetch = true;
-                                                if (meta.title.isNotEmpty) titleCtrl.text = meta.title;
-                                                if (meta.summary.isNotEmpty) subtitleCtrl.text = meta.summary;
-                                                if (meta.sourceName.isNotEmpty) sourceNameCtrl.text = meta.sourceName;
-                                                if (meta.author.isNotEmpty) authorCtrl.text = meta.author;
-                                                if (meta.publishedDate.isNotEmpty) publishedDateCtrl.text = meta.publishedDate;
-                                                if (meta.content.isNotEmpty) contentCtrl.text = meta.content;
-                                                if (readTimes.contains(meta.readTime)) {
-                                                  selectedReadTime = meta.readTime;
-                                                }
-                                                final fetchedImg = meta.imageUrl.trim();
-                                                if (fetchedImg.startsWith('http://') || fetchedImg.startsWith('https://')) {
-                                                  imageUrlCtrl.text = fetchedImg;
-                                                  imageFetchFailed = false;
-                                                } else {
-                                                  imageUrlCtrl.text = '';
-                                                  imageFetchFailed = true;
-                                                }
-                                                setModalState(() {});
-                                              }
-                                            });
-                                          }
-                                        },
-                                        decoration: InputDecoration(
-                                          hintText: 'https://keslan.kemkes.go.id/...',
-                                          hintStyle: GoogleFonts.poppins(fontSize: 11, color: Colors.grey.shade400),
-                                          filled: true,
-                                          fillColor: Colors.white,
-                                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFF8BBD0))),
-                                          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFF8BBD0))),
-                                          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFD81B60), width: 1.5)),
-                                          prefixIcon: const Icon(Icons.link_rounded, size: 18, color: Color(0xFFD81B60)),
+                          // ── FITUR IMPOR OTOMATIS: YOUTUBE ATAU WEBSITE ──
+                          if (isVideoMode) ...[
+                            Container(
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFF5F6),
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(color: const Color(0xFFEF9A9A), width: 1.2),
+                                boxShadow: const [
+                                  BoxShadow(color: Color(0x0A000000), blurRadius: 6, offset: Offset(0, 2)),
+                                ],
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.smart_display_rounded, size: 22, color: Color(0xFFE53935)),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          'Tempel Link Video YouTube',
+                                          style: GoogleFonts.poppins(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                            color: const Color(0xFFC62828),
+                                          ),
                                         ),
                                       ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Tempel link YouTube (youtube.com/watch?v=..., youtu.be/..., atau Shorts). Judul, channel, dan thumbnail akan terisi otomatis & diputar langsung di D-Care.',
+                                    style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF616161), height: 1.35),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: TextField(
+                                          controller: youtubeUrlCtrl,
+                                          style: GoogleFonts.poppins(fontSize: 12),
+                                          onChanged: (val) {
+                                            final trimmed = val.trim();
+                                            urlDebounceTimer?.cancel();
+                                            final vid = ArticleService.extractYoutubeVideoId(trimmed);
+                                            if (vid != null &&
+                                                trimmed != lastAutoFetchedUrl &&
+                                                !isFetchingUrl) {
+                                              urlDebounceTimer = Timer(
+                                                const Duration(milliseconds: 550),
+                                                () => handleFetchYoutube(ctx, setModalState, showToast: false),
+                                              );
+                                            }
+                                          },
+                                          decoration: InputDecoration(
+                                            hintText: 'https://youtu.be/... atau youtube.com/watch?v=...',
+                                            hintStyle: GoogleFonts.poppins(fontSize: 11, color: Colors.grey.shade400),
+                                            filled: true,
+                                            fillColor: Colors.white,
+                                            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFEF9A9A))),
+                                            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFEF9A9A))),
+                                            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFE53935), width: 1.5)),
+                                            prefixIcon: const Icon(Icons.play_circle_outline_rounded, size: 19, color: Color(0xFFE53935)),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      ElevatedButton(
+                                        onPressed: isFetchingUrl
+                                            ? null
+                                            : () => handleFetchYoutube(ctx, setModalState, showToast: true),
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: const Color(0xFFE53935),
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
+                                        ),
+                                        child: isFetchingUrl
+                                            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                                            : Text('Ambil Video', style: GoogleFonts.poppins(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.white)),
+                                      ),
+                                    ],
+                                  ),
+                                  if (detectedVideoId.isNotEmpty) ...[
+                                    const SizedBox(height: 12),
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          'Preview Thumbnail YouTube:',
+                                          style: GoogleFonts.poppins(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                            color: const Color(0xFFC62828),
+                                          ),
+                                        ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFE8F5E9),
+                                            borderRadius: BorderRadius.circular(10),
+                                          ),
+                                          child: Text(
+                                            'In-App Ready • $detectedVideoId',
+                                            style: GoogleFonts.poppins(
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: const Color(0xFF2E7D32),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                    const SizedBox(width: 8),
-                                    ElevatedButton(
-                                      onPressed: isFetchingUrl
-                                          ? null
-                                          : () async {
-                                              final raw = urlCtrl.text.trim();
-                                              if (raw.isEmpty) {
-                                                ScaffoldMessenger.of(ctx).showSnackBar(
-                                                  SnackBar(content: Text('Masukkan URL website terlebih dahulu', style: GoogleFonts.poppins(fontSize: 12))),
-                                                );
-                                                return;
-                                              }
-                                              urlDebounceTimer?.cancel();
-                                              lastAutoFetchedUrl = raw;
-                                              setModalState(() => isFetchingUrl = true);
-                                              final meta = await ArticleService.instance.fetchMetadataFromUrl(raw);
-                                              setModalState(() => isFetchingUrl = false);
-
-                                              if (meta != null) {
-                                                hasAttemptedImageFetch = true;
-                                                if (meta.title.isNotEmpty) titleCtrl.text = meta.title;
-                                                if (meta.summary.isNotEmpty) subtitleCtrl.text = meta.summary;
-                                                if (meta.sourceName.isNotEmpty) sourceNameCtrl.text = meta.sourceName;
-                                                if (meta.author.isNotEmpty) authorCtrl.text = meta.author;
-                                                if (meta.publishedDate.isNotEmpty) publishedDateCtrl.text = meta.publishedDate;
-                                                if (meta.content.isNotEmpty) contentCtrl.text = meta.content;
-                                                if (readTimes.contains(meta.readTime)) {
-                                                  selectedReadTime = meta.readTime;
+                                    const SizedBox(height: 6),
+                                    SizedBox(
+                                      height: 155,
+                                      width: double.infinity,
+                                      child: Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          buildArticleThumbnailWidget(
+                                            imageUrl: imageUrlCtrl.text.trim().isNotEmpty
+                                                ? imageUrlCtrl.text.trim()
+                                                : ArticleService.youtubeThumbnailUrl(detectedVideoId),
+                                            height: 155,
+                                            borderRadius: BorderRadius.circular(12),
+                                          ),
+                                          Container(
+                                            decoration: BoxDecoration(
+                                              color: Colors.black.withValues(alpha: 0.25),
+                                              borderRadius: BorderRadius.circular(12),
+                                            ),
+                                          ),
+                                          Center(
+                                            child: Container(
+                                              width: 48,
+                                              height: 48,
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFE53935).withValues(alpha: 0.92),
+                                                shape: BoxShape.circle,
+                                                border: Border.all(color: Colors.white, width: 2),
+                                              ),
+                                              child: const Icon(
+                                                Icons.play_arrow_rounded,
+                                                color: Colors.white,
+                                                size: 30,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ] else ...[
+                            Container(
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFCF8F9),
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(color: const Color(0xFFF8BBD0), width: 1.2),
+                                boxShadow: const [
+                                  BoxShadow(color: Color(0x0A000000), blurRadius: 6, offset: Offset(0, 2)),
+                                ],
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.auto_awesome_rounded, size: 20, color: Color(0xFFD81B60)),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        'Impor Otomatis dari URL Website',
+                                        style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w700, color: const Color(0xFFD81B60)),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Masukkan link artikel (Kemenkes, Alodokter, Halodoc, dll.). Sistem akan menarik judul, gambar, dan ringkasan secara otomatis.',
+                                    style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF616161), height: 1.35),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: TextField(
+                                          controller: urlCtrl,
+                                          style: GoogleFonts.poppins(fontSize: 12),
+                                          onChanged: (val) {
+                                            final trimmed = val.trim();
+                                            urlDebounceTimer?.cancel();
+                                            if ((trimmed.startsWith('http://') || trimmed.startsWith('https://')) &&
+                                                trimmed.length > 15 &&
+                                                trimmed != lastAutoFetchedUrl &&
+                                                !isFetchingUrl) {
+                                              urlDebounceTimer = Timer(const Duration(milliseconds: 650), () async {
+                                                if (!ctx.mounted || isFetchingUrl) return;
+                                                lastAutoFetchedUrl = trimmed;
+                                                setModalState(() => isFetchingUrl = true);
+                                                final meta = await ArticleService.instance.fetchMetadataFromUrl(trimmed);
+                                                if (!ctx.mounted) return;
+                                                setModalState(() => isFetchingUrl = false);
+                                                if (meta != null) {
+                                                  hasAttemptedImageFetch = true;
+                                                  if (meta.title.isNotEmpty) titleCtrl.text = meta.title;
+                                                  if (meta.summary.isNotEmpty) subtitleCtrl.text = meta.summary;
+                                                  if (meta.sourceName.isNotEmpty) sourceNameCtrl.text = meta.sourceName;
+                                                  if (meta.author.isNotEmpty) authorCtrl.text = meta.author;
+                                                  if (meta.publishedDate.isNotEmpty) publishedDateCtrl.text = meta.publishedDate;
+                                                  if (meta.content.isNotEmpty) contentCtrl.text = meta.content;
+                                                  final fetchedImg = meta.imageUrl.trim();
+                                                  if (fetchedImg.startsWith('http://') || fetchedImg.startsWith('https://')) {
+                                                    imageUrlCtrl.text = fetchedImg;
+                                                    imageFetchFailed = false;
+                                                  } else {
+                                                    imageUrlCtrl.text = '';
+                                                    imageFetchFailed = true;
+                                                  }
+                                                  setModalState(() {});
                                                 }
+                                              });
+                                            }
+                                          },
+                                          decoration: InputDecoration(
+                                            hintText: 'https://keslan.kemkes.go.id/...',
+                                            hintStyle: GoogleFonts.poppins(fontSize: 11, color: Colors.grey.shade400),
+                                            filled: true,
+                                            fillColor: Colors.white,
+                                            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFF8BBD0))),
+                                            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFF8BBD0))),
+                                            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFD81B60), width: 1.5)),
+                                            prefixIcon: const Icon(Icons.link_rounded, size: 18, color: Color(0xFFD81B60)),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      ElevatedButton(
+                                        onPressed: isFetchingUrl
+                                            ? null
+                                            : () async {
+                                                final raw = urlCtrl.text.trim();
+                                                if (raw.isEmpty) {
+                                                  ScaffoldMessenger.of(ctx).showSnackBar(
+                                                    SnackBar(content: Text('Masukkan URL website terlebih dahulu', style: GoogleFonts.poppins(fontSize: 12))),
+                                                  );
+                                                  return;
+                                                }
+                                                urlDebounceTimer?.cancel();
+                                                lastAutoFetchedUrl = raw;
+                                                setModalState(() => isFetchingUrl = true);
+                                                final meta = await ArticleService.instance.fetchMetadataFromUrl(raw);
+                                                setModalState(() => isFetchingUrl = false);
 
-                                                final fetchedImg = meta.imageUrl.trim();
-                                                if (fetchedImg.startsWith('http://') || fetchedImg.startsWith('https://')) {
-                                                  imageUrlCtrl.text = fetchedImg;
-                                                  imageFetchFailed = false;
+                                                if (meta != null) {
+                                                  hasAttemptedImageFetch = true;
+                                                  if (meta.title.isNotEmpty) titleCtrl.text = meta.title;
+                                                  if (meta.summary.isNotEmpty) subtitleCtrl.text = meta.summary;
+                                                  if (meta.sourceName.isNotEmpty) sourceNameCtrl.text = meta.sourceName;
+                                                  if (meta.author.isNotEmpty) authorCtrl.text = meta.author;
+                                                  if (meta.publishedDate.isNotEmpty) publishedDateCtrl.text = meta.publishedDate;
+                                                  if (meta.content.isNotEmpty) contentCtrl.text = meta.content;
+
+                                                  final fetchedImg = meta.imageUrl.trim();
+                                                  if (fetchedImg.startsWith('http://') || fetchedImg.startsWith('https://')) {
+                                                    imageUrlCtrl.text = fetchedImg;
+                                                    imageFetchFailed = false;
+                                                  } else {
+                                                    imageUrlCtrl.text = '';
+                                                    imageFetchFailed = true;
+                                                  }
+                                                  setModalState(() {});
+
+                                                  if (ctx.mounted) {
+                                                    if (imageFetchFailed) {
+                                                      ScaffoldMessenger.of(ctx).showSnackBar(
+                                                        SnackBar(
+                                                          content: Text(
+                                                            'Gambar artikel tidak berhasil diambil',
+                                                            style: GoogleFonts.poppins(fontSize: 12),
+                                                          ),
+                                                          backgroundColor: Colors.red.shade700,
+                                                        ),
+                                                      );
+                                                    } else {
+                                                      ScaffoldMessenger.of(ctx).showSnackBar(
+                                                        SnackBar(
+                                                          content: Text(
+                                                            'Berhasil mengambil judul, ringkasan, sumber, dan gambar asli dari ${meta.sourceName.isNotEmpty ? meta.sourceName : "Website"}!',
+                                                            style: GoogleFonts.poppins(fontSize: 12),
+                                                          ),
+                                                          backgroundColor: const Color(0xFF2E7D32),
+                                                        ),
+                                                      );
+                                                    }
+                                                  }
                                                 } else {
-                                                  imageUrlCtrl.text = '';
+                                                  hasAttemptedImageFetch = true;
                                                   imageFetchFailed = true;
-                                                }
-                                                setModalState(() {});
-
-                                                if (ctx.mounted) {
-                                                  if (imageFetchFailed) {
+                                                  imageUrlCtrl.text = '';
+                                                  setModalState(() {});
+                                                  if (ctx.mounted) {
                                                     ScaffoldMessenger.of(ctx).showSnackBar(
                                                       SnackBar(
                                                         content: Text(
@@ -1860,89 +2109,63 @@ class _KelolaArtikelModalContentState extends State<_KelolaArtikelModalContent> 
                                                         backgroundColor: Colors.red.shade700,
                                                       ),
                                                     );
-                                                  } else {
-                                                    ScaffoldMessenger.of(ctx).showSnackBar(
-                                                      SnackBar(
-                                                        content: Text(
-                                                          'Berhasil mengambil judul, ringkasan, sumber, dan gambar asli dari ${meta.sourceName.isNotEmpty ? meta.sourceName : "Website"}!',
-                                                          style: GoogleFonts.poppins(fontSize: 12),
-                                                        ),
-                                                        backgroundColor: const Color(0xFF2E7D32),
-                                                      ),
-                                                    );
                                                   }
                                                 }
-                                              } else {
-                                                hasAttemptedImageFetch = true;
-                                                imageFetchFailed = true;
-                                                imageUrlCtrl.text = '';
-                                                setModalState(() {});
-                                                if (ctx.mounted) {
-                                                  ScaffoldMessenger.of(ctx).showSnackBar(
-                                                    SnackBar(
-                                                      content: Text(
-                                                        'Gambar artikel tidak berhasil diambil',
-                                                        style: GoogleFonts.poppins(fontSize: 12),
-                                                      ),
-                                                      backgroundColor: Colors.red.shade700,
-                                                    ),
-                                                  );
-                                                }
-                                              }
-                                            },
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: const Color(0xFFD81B60),
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                                      ),
-                                      child: isFetchingUrl
-                                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                                          : Text('Ambil Data', style: GoogleFonts.poppins(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.white)),
-                                    ),
-                                  ],
-                                ),
-                                if (imageUrlCtrl.text.trim().isNotEmpty || (hasAttemptedImageFetch && imageFetchFailed)) ...[
-                                  const SizedBox(height: 12),
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Text(
-                                        'Preview Gambar Thumbnail:',
-                                        style: GoogleFonts.poppins(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w600,
-                                          color: const Color(0xFFD81B60),
+                                              },
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: const Color(0xFFD81B60),
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                                         ),
+                                        child: isFetchingUrl
+                                            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                                            : Text('Ambil Data', style: GoogleFonts.poppins(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.white)),
                                       ),
-                                      if (imageUrlCtrl.text.trim().startsWith('http'))
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: Colors.white,
-                                            borderRadius: BorderRadius.circular(10),
-                                          ),
-                                          child: Text(
-                                            'Gambar Asli Website',
-                                            style: GoogleFonts.poppins(
-                                              fontSize: 9.5,
-                                              fontWeight: FontWeight.w600,
-                                              color: const Color(0xFF2E7D32),
-                                            ),
-                                          ),
-                                        ),
                                     ],
                                   ),
-                                  const SizedBox(height: 6),
-                                  buildArticleThumbnailWidget(
-                                    imageUrl: imageUrlCtrl.text.trim(),
-                                    height: 140,
-                                    borderRadius: BorderRadius.circular(10),
-                                    showErrorMessage: true,
-                                  ),
+                                  if (imageUrlCtrl.text.trim().isNotEmpty || (hasAttemptedImageFetch && imageFetchFailed)) ...[
+                                    const SizedBox(height: 12),
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          'Preview Gambar Thumbnail:',
+                                          style: GoogleFonts.poppins(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                            color: const Color(0xFFD81B60),
+                                          ),
+                                        ),
+                                        if (imageUrlCtrl.text.trim().startsWith('http'))
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: Colors.white,
+                                              borderRadius: BorderRadius.circular(10),
+                                            ),
+                                            child: Text(
+                                              'Gambar Asli Website',
+                                              style: GoogleFonts.poppins(
+                                                fontSize: 9.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: const Color(0xFF2E7D32),
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    buildArticleThumbnailWidget(
+                                      imageUrl: imageUrlCtrl.text.trim(),
+                                      height: 140,
+                                      borderRadius: BorderRadius.circular(10),
+                                      showErrorMessage: true,
+                                    ),
+                                  ],
                                 ],
-                              ],
+                              ),
                             ),
-                          ),
+                          ],
                           const SizedBox(height: 16),
 
                           _formLabel('Kategori'),
@@ -1963,117 +2186,218 @@ class _KelolaArtikelModalContentState extends State<_KelolaArtikelModalContent> 
                             ),
                           ),
                           const SizedBox(height: 14),
-                          _formLabel('Judul Artikel'),
+                          _formLabel(isVideoMode ? 'Judul Video YouTube' : 'Judul Artikel'),
                           const SizedBox(height: 6),
-                          _formField(titleCtrl, 'Contoh: Cara Mengontrol Gula Darah...'),
-                          const SizedBox(height: 14),
-                          _formLabel('Subjudul / Ringkasan Singkat'),
-                          const SizedBox(height: 6),
-                          _formField(subtitleCtrl, 'Rangkuman singkat isi artikel...', maxLines: 2),
-                          const SizedBox(height: 14),
-                          _formLabel('Nama Sumber / Portal Media'),
-                          const SizedBox(height: 6),
-                          _formField(sourceNameCtrl, 'Terisi otomatis dari website sumber...'),
-                          const SizedBox(height: 14),
-                          _formLabel('Nama Penulis Artikel (Opsional)'),
-                          const SizedBox(height: 6),
-                          _formField(authorCtrl, 'Terisi otomatis jika tersedia di artikel sumber...'),
-                          const SizedBox(height: 14),
-                          _formLabel('Tanggal Publikasi (Opsional)'),
-                          const SizedBox(height: 6),
-                          _formField(publishedDateCtrl, 'Terisi otomatis jika tersedia di artikel sumber...'),
-                          const SizedBox(height: 14),
-                          _formLabel('URL Gambar Thumbnail (Terisi Otomatis)'),
-                          const SizedBox(height: 6),
-                          TextField(
-                            controller: imageUrlCtrl,
-                            readOnly: true,
-                            style: GoogleFonts.poppins(fontSize: 12, color: const Color(0xFF616161)),
-                            decoration: InputDecoration(
-                              hintText: 'Terisi otomatis saat klik Ambil Data',
-                              filled: true,
-                              fillColor: const Color(0xFFF5F0F2),
-                              prefixIcon: const Icon(Icons.image_rounded, size: 18, color: Color(0xFFD81B60)),
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: const BorderSide(color: Color(0xFFF8BBD0)),
-                              ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: const BorderSide(color: Color(0xFFF8BBD0)),
-                              ),
-                            ),
+                          _formField(
+                            titleCtrl,
+                            isVideoMode
+                                ? 'Terisi otomatis dari link YouTube (bisa diedit)...'
+                                : 'Contoh: Cara Mengontrol Gula Darah...',
                           ),
                           const SizedBox(height: 14),
-                          _formLabel('Isi Artikel'),
+                          _formLabel(isVideoMode ? 'Ringkasan Singkat Video' : 'Subjudul / Ringkasan Singkat'),
                           const SizedBox(height: 6),
-                          _formField(contentCtrl, 'Tulis isi artikel di sini...', maxLines: 8),
+                          _formField(
+                            subtitleCtrl,
+                            isVideoMode
+                                ? 'Deskripsi singkat manfaat video edukasi ini...'
+                                : 'Rangkuman singkat isi artikel...',
+                            maxLines: 2,
+                          ),
                           const SizedBox(height: 14),
-                          _formLabel('Nama Reviewer / Dokter'),
-                          const SizedBox(height: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFCF8F9),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: const Color(0xFFF8BBD0)),
+                          if (isVideoMode) ...[
+                            _formLabel('Nama Channel YouTube (Terisi Otomatis)'),
+                            const SizedBox(height: 6),
+                            _formField(authorCtrl, 'Contoh: Kemenkes RI / RSUP Dr. Sardjito'),
+                            const SizedBox(height: 14),
+                            _formLabel('Catatan / Poin Edukasi Video (Opsional)'),
+                            const SizedBox(height: 6),
+                            _formField(
+                              contentCtrl,
+                              'Tulis poin penting yang perlu diperhatikan pasien saat menonton video...',
+                              maxLines: 4,
                             ),
-                            child: DropdownButtonHideUnderline(
-                              child: DropdownButton<String>(
-                                value: doctorOptions.contains(selectedDoctor) ? selectedDoctor : doctorOptions.first,
-                                isExpanded: true,
-                                style: GoogleFonts.poppins(fontSize: 13, color: const Color(0xFF1F1F1F)),
-                                items: doctorOptions.map((doc) => DropdownMenuItem(
-                                  value: doc,
-                                  child: Text(doc, overflow: TextOverflow.ellipsis),
-                                )).toList(),
-                                onChanged: (v) {
-                                  if (v != null) {
-                                    setModalState(() => selectedDoctor = v);
-                                  }
-                                },
+                          ] else ...[
+                            _formLabel('Nama Sumber / Portal Media'),
+                            const SizedBox(height: 6),
+                            _formField(sourceNameCtrl, 'Terisi otomatis dari website sumber...'),
+                            const SizedBox(height: 14),
+                            _formLabel('Nama Penulis Artikel (Opsional)'),
+                            const SizedBox(height: 6),
+                            _formField(authorCtrl, 'Terisi otomatis jika tersedia di artikel sumber...'),
+                            const SizedBox(height: 14),
+                            _formLabel('Tanggal Publikasi (Opsional)'),
+                            const SizedBox(height: 6),
+                            _formField(publishedDateCtrl, 'Terisi otomatis jika tersedia di artikel sumber...'),
+                            const SizedBox(height: 14),
+                            _formLabel('URL Gambar Thumbnail (Terisi Otomatis)'),
+                            const SizedBox(height: 6),
+                            TextField(
+                              controller: imageUrlCtrl,
+                              readOnly: true,
+                              style: GoogleFonts.poppins(fontSize: 12, color: const Color(0xFF616161)),
+                              decoration: InputDecoration(
+                                hintText: 'Terisi otomatis saat klik Ambil Data',
+                                filled: true,
+                                fillColor: const Color(0xFFF5F0F2),
+                                prefixIcon: const Icon(Icons.image_rounded, size: 18, color: Color(0xFFD81B60)),
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: const BorderSide(color: Color(0xFFF8BBD0)),
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: const BorderSide(color: Color(0xFFF8BBD0)),
+                                ),
                               ),
                             ),
-                          ),
-                          if (selectedDoctor == 'Lainnya (Ketik Manual)') ...[
-                            const SizedBox(height: 8),
-                            _formField(reviewerCtrl, 'Contoh: dr. Siti Rahma, Sp.PD'),
+                            const SizedBox(height: 14),
+                            _formLabel('Isi Artikel'),
+                            const SizedBox(height: 6),
+                            _formField(contentCtrl, 'Tulis isi artikel di sini...', maxLines: 8),
                           ],
-                          const SizedBox(height: 14),
-                          _formLabel('Estimasi Waktu Baca'),
-                          const SizedBox(height: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFCF8F9), borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: const Color(0xFFF8BBD0)),
-                            ),
-                            child: DropdownButtonHideUnderline(
-                              child: DropdownButton<String>(
-                                value: selectedReadTime, isExpanded: true,
-                                style: GoogleFonts.poppins(fontSize: 13, color: const Color(0xFF1F1F1F)),
-                                items: readTimes.map((r) => DropdownMenuItem(value: r, child: Text(r))).toList(),
-                                onChanged: (v) => setModalState(() => selectedReadTime = v!),
-                              ),
-                            ),
-                          ),
                           const SizedBox(height: 24),
                           SizedBox(
                             width: double.infinity,
                             child: ElevatedButton.icon(
                               onPressed: () async {
+                                if (isVideoMode) {
+                                  final rawYt = youtubeUrlCtrl.text.trim();
+                                  final vid = ArticleService.extractYoutubeVideoId(rawYt);
+                                  if (vid == null || vid.isEmpty) {
+                                    ScaffoldMessenger.of(ctx).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'Masukkan link YouTube yang valid terlebih dahulu.',
+                                          style: GoogleFonts.poppins(fontSize: 12),
+                                        ),
+                                        backgroundColor: Colors.red.shade700,
+                                      ),
+                                    );
+                                    return;
+                                  }
+                                  if (titleCtrl.text.trim().isEmpty) {
+                                    final autoMeta = await ArticleService.instance.fetchYoutubeMetadata(rawYt);
+                                    if (autoMeta != null && autoMeta.title.isNotEmpty) {
+                                      titleCtrl.text = autoMeta.title;
+                                      if (authorCtrl.text.trim().isEmpty) {
+                                        authorCtrl.text = autoMeta.author;
+                                      }
+                                    }
+                                  }
+                                  if (titleCtrl.text.trim().isEmpty) {
+                                    if (ctx.mounted) {
+                                      ScaffoldMessenger.of(ctx).showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            'Judul video wajib diisi.',
+                                            style: GoogleFonts.poppins(fontSize: 12),
+                                          ),
+                                          backgroundColor: Colors.red.shade700,
+                                        ),
+                                      );
+                                    }
+                                    return;
+                                  }
+
+                                  final canonicalYtUrl = 'https://www.youtube.com/watch?v=$vid';
+                                  final thumbUrl = ArticleService.youtubeThumbnailUrl(vid);
+                                  final channelName = authorCtrl.text.trim();
+                                  final srcName = channelName.isNotEmpty ? 'YouTube • $channelName' : 'YouTube';
+
+                                  try {
+                                    if (isEditing) {
+                                      final updatedVideo = articleToEdit.copyWith(
+                                        category: selectedCategory,
+                                        title: titleCtrl.text.trim(),
+                                        subtitle: subtitleCtrl.text.trim(),
+                                        content: contentCtrl.text.trim(),
+                                        readTime: '',
+                                        reviewer: '',
+                                        sourceUrl: canonicalYtUrl,
+                                        imageUrl: thumbUrl,
+                                        sourceName: srcName,
+                                        author: channelName,
+                                        contentType: 'video',
+                                        youtubeUrl: canonicalYtUrl,
+                                        youtubeVideoId: vid,
+                                        updatedAt: DateTime.now(),
+                                      );
+                                      await ArticleService.instance.updateArticle(updatedVideo);
+                                      AdminActivityService.instance.logUbahArtikel(
+                                        title: '[Video YT] ${updatedVideo.title}',
+                                        reviewer: 'Admin D-Care',
+                                      );
+                                      if (ctx.mounted) Navigator.pop(ctx);
+                                      if (mounted) {
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              'Video YouTube "${updatedVideo.title}" berhasil diperbarui!',
+                                              style: GoogleFonts.poppins(fontSize: 12),
+                                            ),
+                                            backgroundColor: const Color(0xFF2E7D32),
+                                          ),
+                                        );
+                                      }
+                                    } else {
+                                      final newVideo = AdminArticleModel(
+                                        id: '',
+                                        category: selectedCategory,
+                                        title: titleCtrl.text.trim(),
+                                        subtitle: subtitleCtrl.text.trim(),
+                                        content: contentCtrl.text.trim(),
+                                        readTime: '',
+                                        reviewer: '',
+                                        sourceUrl: canonicalYtUrl,
+                                        imageUrl: thumbUrl,
+                                        sourceName: srcName,
+                                        author: channelName,
+                                        contentType: 'video',
+                                        youtubeUrl: canonicalYtUrl,
+                                        youtubeVideoId: vid,
+                                        createdAt: DateTime.now(),
+                                      );
+                                      await ArticleService.instance.addArticle(newVideo);
+                                      AdminActivityService.instance.logArtikelBaru(
+                                        title: '[Video YT] ${newVideo.title}',
+                                        reviewer: 'Admin D-Care',
+                                      );
+                                      if (ctx.mounted) Navigator.pop(ctx);
+                                      if (mounted) {
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              'Video YouTube "${newVideo.title}" berhasil ditambahkan & langsung tampil di pasien!',
+                                              style: GoogleFonts.poppins(fontSize: 12),
+                                            ),
+                                            backgroundColor: const Color(0xFF2E7D32),
+                                          ),
+                                        );
+                                      }
+                                    }
+                                  } catch (e) {
+                                    if (mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text('Gagal menyimpan video: $e', style: GoogleFonts.poppins(fontSize: 12)),
+                                          backgroundColor: Colors.red.shade700,
+                                        ),
+                                      );
+                                    }
+                                  }
+                                  return;
+                                }
+
+                                // ── SIMPAN ARTIKEL WEBSITE ──
                                 if (titleCtrl.text.trim().isEmpty || contentCtrl.text.trim().isEmpty) {
                                   ScaffoldMessenger.of(ctx).showSnackBar(
                                     SnackBar(content: Text('Judul dan isi artikel wajib diisi.', style: GoogleFonts.poppins(fontSize: 12)), backgroundColor: Colors.red.shade700),
                                   );
                                   return;
                                 }
-                                final reviewerText = selectedDoctor == 'Lainnya (Ketik Manual)'
-                                    ? (reviewerCtrl.text.trim().isNotEmpty ? reviewerCtrl.text.trim() : 'Tim Medis LojinDeker')
-                                    : selectedDoctor;
 
-                                // Jika admin memasukkan URL website tetapi belum sempat menekan Ambil Data, tarik gambar otomatis sebelum simpan
                                 if (imageUrlCtrl.text.trim().isEmpty && urlCtrl.text.trim().isNotEmpty) {
                                   final autoMeta = await ArticleService.instance.fetchMetadataFromUrl(urlCtrl.text.trim());
                                   if (autoMeta != null && autoMeta.imageUrl.trim().startsWith('http')) {
@@ -2091,23 +2415,25 @@ class _KelolaArtikelModalContentState extends State<_KelolaArtikelModalContent> 
                                       title: titleCtrl.text.trim(),
                                       subtitle: subtitleCtrl.text.trim(),
                                       content: contentCtrl.text.trim(),
-                                      readTime: selectedReadTime,
-                                      reviewer: reviewerText,
+                                      readTime: '',
+                                      reviewer: '',
                                       sourceUrl: urlCtrl.text.trim(),
                                       imageUrl: imageUrlCtrl.text.trim(),
                                       sourceName: sourceNameCtrl.text.trim(),
                                       author: authorCtrl.text.trim(),
                                       publishedDate: publishedDateCtrl.text.trim(),
+                                      contentType: 'article',
+                                      youtubeUrl: '',
+                                      youtubeVideoId: '',
                                       updatedAt: DateTime.now(),
                                     );
                                     await ArticleService.instance.updateArticle(updatedArticle);
-                                    // Audit Trail: Catat artikel edukasi diperbarui
                                     AdminActivityService.instance.logUbahArtikel(
                                       title: updatedArticle.title,
-                                      reviewer: reviewerText,
+                                      reviewer: 'Admin D-Care',
                                     );
                                     if (ctx.mounted) Navigator.pop(ctx);
-                                    if (context.mounted) {
+                                    if (mounted) {
                                       ScaffoldMessenger.of(context).showSnackBar(
                                         SnackBar(
                                           content: Text('Artikel "${updatedArticle.title}" berhasil diperbarui secara real-time!', style: GoogleFonts.poppins(fontSize: 12)),
@@ -2122,23 +2448,23 @@ class _KelolaArtikelModalContentState extends State<_KelolaArtikelModalContent> 
                                       title: titleCtrl.text.trim(),
                                       subtitle: subtitleCtrl.text.trim(),
                                       content: contentCtrl.text.trim(),
-                                      readTime: selectedReadTime,
-                                      reviewer: reviewerText,
+                                      readTime: '',
+                                      reviewer: '',
                                       sourceUrl: urlCtrl.text.trim(),
                                       imageUrl: imageUrlCtrl.text.trim(),
                                       sourceName: sourceNameCtrl.text.trim(),
                                       author: authorCtrl.text.trim(),
                                       publishedDate: publishedDateCtrl.text.trim(),
+                                      contentType: 'article',
                                       createdAt: DateTime.now(),
                                     );
                                     await ArticleService.instance.addArticle(newArticle);
-                                    // Audit Trail: Catat artikel baru diterbitkan
                                     AdminActivityService.instance.logArtikelBaru(
                                       title: newArticle.title,
-                                      reviewer: reviewerText,
+                                      reviewer: 'Admin D-Care',
                                     );
                                     if (ctx.mounted) Navigator.pop(ctx);
-                                    if (context.mounted) {
+                                    if (mounted) {
                                       ScaffoldMessenger.of(context).showSnackBar(
                                         SnackBar(
                                           content: Text('Artikel "${newArticle.title}" berhasil ditambahkan & terhubung ke pengguna!', style: GoogleFonts.poppins(fontSize: 12)),
@@ -2148,20 +2474,26 @@ class _KelolaArtikelModalContentState extends State<_KelolaArtikelModalContent> 
                                     }
                                   }
                                 } catch (e) {
-                                  if (context.mounted) {
+                                  if (mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(content: Text('Gagal menyimpan: $e', style: GoogleFonts.poppins(fontSize: 12)), backgroundColor: Colors.red.shade700),
                                     );
                                   }
                                 }
                               },
-                              icon: const Icon(Icons.save_rounded, color: Colors.white, size: 18),
+                              icon: Icon(
+                                isVideoMode ? Icons.smart_display_rounded : Icons.save_rounded,
+                                color: Colors.white,
+                                size: 18,
+                              ),
                               label: Text(
-                                isEditing ? 'Simpan Perubahan' : 'Simpan Artikel',
+                                isVideoMode
+                                    ? (isEditing ? 'Simpan Perubahan Video' : 'Simpan Video YouTube')
+                                    : (isEditing ? 'Simpan Perubahan' : 'Simpan Artikel'),
                                 style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white),
                               ),
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFFD81B60),
+                                backgroundColor: isVideoMode ? const Color(0xFFE53935) : const Color(0xFFD81B60),
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                                 padding: const EdgeInsets.symmetric(vertical: 14),
                               ),
@@ -2299,16 +2631,57 @@ class _KelolaArtikelModalContentState extends State<_KelolaArtikelModalContent> 
     );
   }
 
+  Widget _buildFilterChip(String value, String label, IconData icon) {
+    final isSelected = _contentFilter == value;
+    final activeColor = value == 'video' ? const Color(0xFFE53935) : const Color(0xFFD81B60);
+    return GestureDetector(
+      onTap: () => setState(() => _contentFilter = value),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6.5),
+        decoration: BoxDecoration(
+          color: isSelected ? activeColor : const Color(0xFFFCF8F9),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isSelected ? activeColor : const Color(0xFFF8BBD0),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: isSelected ? Colors.white : activeColor),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: GoogleFonts.poppins(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: isSelected ? Colors.white : const Color(0xFF424242),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildContent(
     BuildContext context,
     List<AdminArticleModel> adminArticles,
     List<EducationArticle> visibleBuiltinArticles,
     int totalArticles,
   ) {
+    final adminVideos = adminArticles.where((a) => a.isVideo).toList();
+    final adminTextArticles = adminArticles.where((a) => !a.isVideo).toList();
+    final filteredAdmin = _contentFilter == 'video'
+        ? adminVideos
+        : (_contentFilter == 'article' ? adminTextArticles : adminArticles);
+    final showBuiltin = _contentFilter != 'video' && visibleBuiltinArticles.isNotEmpty;
+
     return DraggableScrollableSheet(
-      initialChildSize: 0.85,
+      initialChildSize: 0.88,
       minChildSize: 0.5,
-      maxChildSize: 0.95,
+      maxChildSize: 0.96,
       builder: (_, scrollController) {
         return Container(
           decoration: const BoxDecoration(
@@ -2340,52 +2713,160 @@ class _KelolaArtikelModalContentState extends State<_KelolaArtikelModalContent> 
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Kelola Artikel Edukasi', style: GoogleFonts.poppins(fontSize: 16, fontWeight: FontWeight.w700, color: const Color(0xFF1F1F1F))),
-                          Text('$totalArticles artikel edukasi tersedia', style: GoogleFonts.poppins(fontSize: 12, color: const Color(0xFF757575))),
+                          Text('Kelola Edukasi D-Care', style: GoogleFonts.poppins(fontSize: 16, fontWeight: FontWeight.w700, color: const Color(0xFF1F1F1F))),
+                          Text(
+                            '${visibleBuiltinArticles.length + adminTextArticles.length} artikel • ${adminVideos.length} video YouTube',
+                            style: GoogleFonts.poppins(fontSize: 11.5, color: const Color(0xFF757575)),
+                          ),
                         ],
                       ),
-                    ),
-                    TextButton.icon(
-                      onPressed: _showTambahArtikelForm,
-                      icon: const Icon(Icons.add_rounded, size: 18, color: Color(0xFFD81B60)),
-                      label: Text('Tambah', style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600, color: const Color(0xFFD81B60))),
-                      style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4)),
                     ),
                     IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context)),
                   ],
                 ),
               ),
+              // Tombol Tambah Artikel & Tambah Video YouTube + Filter Chips
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: _showTambahArtikelForm,
+                            icon: const Icon(Icons.post_add_rounded, size: 17, color: Colors.white),
+                            label: Text(
+                              'Tambah Artikel',
+                              style: GoogleFonts.poppins(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.white),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFFD81B60),
+                              elevation: 0,
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: _showTambahVideoForm,
+                            icon: const Icon(Icons.smart_display_rounded, size: 18, color: Colors.white),
+                            label: Text(
+                              'Tambah Video YT',
+                              style: GoogleFonts.poppins(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.white),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFFE53935),
+                              elevation: 0,
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          _buildFilterChip('all', 'Semua ($totalArticles)', Icons.grid_view_rounded),
+                          const SizedBox(width: 8),
+                          _buildFilterChip('video', 'Video YouTube (${adminVideos.length})', Icons.smart_display_rounded),
+                          const SizedBox(width: 8),
+                          _buildFilterChip('article', 'Artikel (${visibleBuiltinArticles.length + adminTextArticles.length})', Icons.article_rounded),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               const Divider(height: 1, color: Color(0xFFF8BBD0)),
-              // Daftar Artikel
+              // Daftar Konten Edukasi
               Expanded(
                 child: ListView(
                   controller: scrollController,
                   padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                   children: [
-                    // Artikel buatan admin dari Firestore
-                    if (adminArticles.isNotEmpty) ...[
+                    // Empty state khusus filter Video YouTube jika belum ada
+                    if (_contentFilter == 'video' && adminVideos.isEmpty)
+                      Container(
+                        padding: const EdgeInsets.all(24),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFF5F6),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: const Color(0xFFEF9A9A)),
+                        ),
+                        child: Column(
+                          children: [
+                            const Icon(Icons.smart_display_rounded, size: 44, color: Color(0xFFE53935)),
+                            const SizedBox(height: 10),
+                            Text(
+                              'Belum Ada Video YouTube',
+                              style: GoogleFonts.poppins(fontSize: 14.5, fontWeight: FontWeight.w700, color: const Color(0xFF1F1F1F)),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Tambahkan link video YouTube edukasi diabetes agar pasien bisa menonton langsung di dalam aplikasi D-Care.',
+                              textAlign: TextAlign.center,
+                              style: GoogleFonts.poppins(fontSize: 12, color: const Color(0xFF616161), height: 1.4),
+                            ),
+                            const SizedBox(height: 14),
+                            ElevatedButton.icon(
+                              onPressed: _showTambahVideoForm,
+                              icon: const Icon(Icons.add_rounded, size: 17, color: Colors.white),
+                              label: Text('Tambah Video Pertama', style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.white)),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFFE53935),
+                                elevation: 0,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                    // Konten buatan admin dari Firestore (Artikel & Video YouTube)
+                    if (filteredAdmin.isNotEmpty) ...[
                       Row(
                         children: [
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(color: const Color(0xFFD81B60).withValues(alpha: 0.1), borderRadius: BorderRadius.circular(8)),
-                            child: Text('Artikel Admin', style: GoogleFonts.poppins(fontSize: 11, fontWeight: FontWeight.w700, color: const Color(0xFFD81B60))),
+                            decoration: BoxDecoration(
+                              color: (_contentFilter == 'video' ? const Color(0xFFE53935) : const Color(0xFFD81B60)).withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              _contentFilter == 'video'
+                                  ? 'Video YouTube Admin'
+                                  : (_contentFilter == 'article' ? 'Artikel Admin' : 'Konten Admin'),
+                              style: GoogleFonts.poppins(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: _contentFilter == 'video' ? const Color(0xFFE53935) : const Color(0xFFD81B60),
+                              ),
+                            ),
                           ),
                           const SizedBox(width: 8),
-                          Text('${adminArticles.length} artikel', style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF9E9E9E))),
+                          Text('${filteredAdmin.length} item', style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF9E9E9E))),
                         ],
                       ),
                       const SizedBox(height: 12),
-                      ...adminArticles.map((article) => Padding(
+                      ...filteredAdmin.map((article) => Padding(
                         padding: const EdgeInsets.only(bottom: 12),
                         child: _buildAdminArticleCard(article),
                       )),
-                      const SizedBox(height: 8),
-                      const Divider(color: Color(0xFFF8BBD0)),
-                      const SizedBox(height: 8),
+                      if (showBuiltin) ...[
+                        const SizedBox(height: 8),
+                        const Divider(color: Color(0xFFF8BBD0)),
+                        const SizedBox(height: 8),
+                      ],
                     ],
                     // Label artikel bawaan
-                    if (visibleBuiltinArticles.isNotEmpty) ...[
+                    if (showBuiltin) ...[
                       Row(
                         children: [
                           Container(
@@ -2413,13 +2894,18 @@ class _KelolaArtikelModalContentState extends State<_KelolaArtikelModalContent> 
     );
   }
 
-  /// Card artikel buatan admin dari Firestore (bisa diedit & dihapus, real-time terhubung ke pasien)
+  /// Card artikel / video YouTube buatan admin dari Firestore (bisa ditonton/dibaca, diedit, dihapus)
   Widget _buildAdminArticleCard(AdminArticleModel article) {
+    final isVideo = article.isVideo;
+    final thumbUrl = article.effectiveImageUrl;
+
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFD81B60).withValues(alpha: 0.25)),
+        border: Border.all(
+          color: (isVideo ? const Color(0xFFE53935) : const Color(0xFFD81B60)).withValues(alpha: 0.25),
+        ),
         boxShadow: [
           BoxShadow(
             color: const Color(0xFFD81B60).withValues(alpha: 0.06),
@@ -2448,6 +2934,29 @@ class _KelolaArtikelModalContentState extends State<_KelolaArtikelModalContent> 
                         runSpacing: 4,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
+                          if (isVideo)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFE53935),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.smart_display_rounded, size: 11, color: Colors.white),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    'Video YT',
+                                    style: GoogleFonts.poppins(
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
                             decoration: BoxDecoration(
@@ -2496,28 +3005,34 @@ class _KelolaArtikelModalContentState extends State<_KelolaArtikelModalContent> 
                       ),
                     ),
                     const SizedBox(width: 6),
-                    // Tombol Pratinjau Baca di Aplikasi
+                    // Tombol Pratinjau Baca / Tonton langsung di dalam D-Care
                     InkWell(
                       onTap: () => showAdminArticleDetailSheet(context, article),
                       borderRadius: BorderRadius.circular(8),
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4.5),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFFCF8F9),
+                          color: isVideo ? const Color(0xFFFFEBEE) : const Color(0xFFFCF8F9),
                           borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: const Color(0xFFF8BBD0)),
+                          border: Border.all(
+                            color: isVideo ? const Color(0xFFEF9A9A) : const Color(0xFFF8BBD0),
+                          ),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.menu_book_rounded, size: 13, color: Color(0xFFD81B60)),
+                            Icon(
+                              isVideo ? Icons.play_circle_filled_rounded : Icons.menu_book_rounded,
+                              size: 13,
+                              color: isVideo ? const Color(0xFFE53935) : const Color(0xFFD81B60),
+                            ),
                             const SizedBox(width: 3),
                             Text(
-                              'Baca',
+                              isVideo ? 'Tonton' : 'Baca',
                               style: GoogleFonts.poppins(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w600,
-                                color: const Color(0xFFD81B60),
+                                color: isVideo ? const Color(0xFFC62828) : const Color(0xFFD81B60),
                               ),
                             ),
                           ],
@@ -2568,13 +3083,50 @@ class _KelolaArtikelModalContentState extends State<_KelolaArtikelModalContent> 
                     ),
                   ],
                 ),
-                if (article.imageUrl.trim().isNotEmpty) ...[
+                if (thumbUrl.isNotEmpty) ...[
                   const SizedBox(height: 10),
-                  buildArticleThumbnailWidget(
-                    imageUrl: article.imageUrl,
-                    height: 125,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
+                  if (isVideo)
+                    GestureDetector(
+                      onTap: () => showAdminArticleDetailSheet(context, article),
+                      child: SizedBox(
+                        height: 145,
+                        width: double.infinity,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            buildArticleThumbnailWidget(
+                              imageUrl: thumbUrl,
+                              height: 145,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            Container(
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.25),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            Center(
+                              child: Container(
+                                width: 46,
+                                height: 46,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFE53935).withValues(alpha: 0.92),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: Colors.white, width: 2),
+                                ),
+                                child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 28),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  else
+                    buildArticleThumbnailWidget(
+                      imageUrl: thumbUrl,
+                      height: 125,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
                 ],
                 const SizedBox(height: 8),
                 Text(
@@ -2595,41 +3147,33 @@ class _KelolaArtikelModalContentState extends State<_KelolaArtikelModalContent> 
                     overflow: TextOverflow.ellipsis,
                   ),
                 ],
-                if (article.sourceName.isNotEmpty) ...[
+                if (article.sourceName.isNotEmpty || (isVideo && article.author.isNotEmpty)) ...[
                   const SizedBox(height: 6),
                   Row(
                     children: [
-                      const Icon(Icons.language_rounded, size: 12, color: Color(0xFFD81B60)),
+                      Icon(
+                        isVideo ? Icons.ondemand_video_rounded : Icons.language_rounded,
+                        size: 13,
+                        color: isVideo ? const Color(0xFFE53935) : const Color(0xFFD81B60),
+                      ),
                       const SizedBox(width: 4),
-                      Text(
-                        'Sumber: ${article.sourceName}',
-                        style: GoogleFonts.poppins(fontSize: 10.5, fontWeight: FontWeight.w600, color: const Color(0xFFD81B60)),
+                      Expanded(
+                        child: Text(
+                          isVideo
+                              ? 'Channel: ${article.author.isNotEmpty ? article.author : article.sourceName}'
+                              : 'Sumber: ${article.sourceName}',
+                          style: GoogleFonts.poppins(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: isVideo ? const Color(0xFFC62828) : const Color(0xFFD81B60),
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ],
                   ),
                 ],
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    const Icon(Icons.verified_user_rounded, size: 13, color: Color(0xFF2E7D32)),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: Text(
-                        'Reviewer: ${article.reviewer}',
-                        style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF424242)),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Icon(Icons.timer_outlined, size: 13, color: Color(0xFF757575)),
-                    const SizedBox(width: 3),
-                    Text(
-                      article.readTime,
-                      style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF757575)),
-                    ),
-                  ],
-                ),
                 if (article.content.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Text(
@@ -2748,33 +3292,23 @@ class _KelolaArtikelModalContentState extends State<_KelolaArtikelModalContent> 
                 ),
                 const SizedBox(height: 10),
 
-                // Reviewer Doctor Info & Button
-                Row(
-                  children: [
-                    const Icon(Icons.verified_user_rounded, size: 14, color: Color(0xFF2E7D32)),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: Text(
-                        'Reviewer: ${article.reviewer}',
-                        style: GoogleFonts.poppins(fontSize: 11, fontWeight: FontWeight.w500, color: const Color(0xFF424242)),
-                        maxLines: 1, overflow: TextOverflow.ellipsis,
-                      ),
+                // Tombol Buka Detail
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: ElevatedButton.icon(
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => ArticleDetailScreen(article: article)),
+                      );
+                    },
+                    icon: const Icon(Icons.menu_book_rounded, size: 14, color: Colors.white),
+                    label: Text('Buka Detail', style: GoogleFonts.poppins(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.white)),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFD81B60),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     ),
-                    ElevatedButton.icon(
-                      onPressed: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(builder: (_) => ArticleDetailScreen(article: article)),
-                        );
-                      },
-                      icon: const Icon(Icons.menu_book_rounded, size: 14, color: Colors.white),
-                      label: Text('Buka Detail', style: GoogleFonts.poppins(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.white)),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFD81B60),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ],
             ),

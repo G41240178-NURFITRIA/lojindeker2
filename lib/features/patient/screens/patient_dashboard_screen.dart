@@ -17,6 +17,7 @@ import 'live_chat_screen.dart';
 import '../../../core/widgets/doctor_avatar_widget.dart';
 import 'patient_profile_screen.dart';
 import 'article_detail_screen.dart';
+import 'in_app_youtube_player_screen.dart';
 import 'when_to_see_doctor_screen.dart';
 import 'health_calendar_screen.dart';
 import 'medication_reminder_screen.dart';
@@ -1026,69 +1027,156 @@ class _PatientDashboardScreenState extends State<PatientDashboardScreen> {
 
           const SizedBox(height: 26),
 
-          // Artikel (langsung ke artikel tanpa judul edukasi)
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Artikel',
-                style: GoogleFonts.poppins(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF141414),
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFFF0F2),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0xFFF8BBD0)),
-                ),
-                child: Text(
-                  '${educationalArticles.where((a) => !_deletedBuiltinIds.contains(a.id)).length + _adminArticles.length} Artikel',
-                  style: GoogleFonts.poppins(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w600,
-                    color: const Color(0xFFD81B60),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-
-          // Horizontal List: Artikel admin (Firestore real-time) + artikel bawaan yang masih aktif
+          // Artikel & Video Edukasi
           Builder(
             builder: (context) {
               final visibleBuiltin = educationalArticles
                   .where((a) => !_deletedBuiltinIds.contains(a.id))
                   .toList();
-              final totalCount = _adminArticles.length + visibleBuiltin.length;
-              return SizedBox(
-                height: 295,
-                child: ListView.builder(
-                  scrollDirection: Axis.horizontal,
-                  physics: const BouncingScrollPhysics(),
-                  itemCount: totalCount,
-                  itemBuilder: (context, index) {
-                    final isAdminArticle = index < _adminArticles.length;
-                    final isLast = index == totalCount - 1;
-                    if (isAdminArticle) {
-                      final article = _adminArticles[index];
-                      return Padding(
-                        padding: EdgeInsets.only(right: isLast ? 0 : 12),
-                        child: _buildAdminArticleCard(article),
-                      );
-                    } else {
-                      final article = visibleBuiltin[index - _adminArticles.length];
-                      return Padding(
-                        padding: EdgeInsets.only(right: isLast ? 0 : 12),
-                        child: _buildHomeArticleCard(article),
-                      );
-                    }
-                  },
-                ),
+              final adminTextArticles =
+                  _adminArticles.where((a) => !a.isVideo).toList();
+              final adminVideos =
+                  _adminArticles.where((a) => a.isVideo).toList();
+              final totalArticlesCount =
+                  adminTextArticles.length + visibleBuiltin.length;
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // ── BAGIAN 1: ARTIKEL ──
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Artikel',
+                        style: GoogleFonts.poppins(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF141414),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFF0F2),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFFF8BBD0)),
+                        ),
+                        child: Text(
+                          '$totalArticlesCount Artikel',
+                          style: GoogleFonts.poppins(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFFD81B60),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+
+                  if (totalArticlesCount > 0)
+                    SizedBox(
+                      height: 295,
+                      child: ListView.builder(
+                        scrollDirection: Axis.horizontal,
+                        physics: const BouncingScrollPhysics(),
+                        itemCount: totalArticlesCount,
+                        itemBuilder: (context, index) {
+                          final isAdminArticle =
+                              index < adminTextArticles.length;
+                          final isLast = index == totalArticlesCount - 1;
+                          if (isAdminArticle) {
+                            final article = adminTextArticles[index];
+                            return Padding(
+                              padding: EdgeInsets.only(right: isLast ? 0 : 12),
+                              child: _buildAdminArticleCard(article),
+                            );
+                          } else {
+                            final article =
+                                visibleBuiltin[index - adminTextArticles.length];
+                            return Padding(
+                              padding: EdgeInsets.only(right: isLast ? 0 : 12),
+                              child: _buildHomeArticleCard(article),
+                            );
+                          }
+                        },
+                      ),
+                    ),
+
+                  // ── BAGIAN 2: VIDEO EDUKASI YOUTUBE (IN-APP) ──
+                  if (adminVideos.isNotEmpty) ...[
+                    const SizedBox(height: 22),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(5),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFE53935)
+                                    .withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Icon(
+                                Icons.smart_display_rounded,
+                                size: 17,
+                                color: Color(0xFFE53935),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Video Edukasi',
+                              style: GoogleFonts.poppins(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFF141414),
+                              ),
+                            ),
+                          ],
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFEBEE),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: const Color(0xFFEF9A9A),
+                            ),
+                          ),
+                          child: Text(
+                            '${adminVideos.length} Video YT',
+                            style: GoogleFonts.poppins(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFFC62828),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      height: 242,
+                      child: ListView.builder(
+                        scrollDirection: Axis.horizontal,
+                        physics: const BouncingScrollPhysics(),
+                        itemCount: adminVideos.length,
+                        itemBuilder: (context, index) {
+                          final video = adminVideos[index];
+                          final isLast = index == adminVideos.length - 1;
+                          return Padding(
+                            padding: EdgeInsets.only(right: isLast ? 0 : 12),
+                            child: _buildAdminVideoCard(video),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ],
               );
             },
           ),
@@ -1427,6 +1515,209 @@ class _PatientDashboardScreenState extends State<PatientDashboardScreen> {
                         Text('Baca artikel', style: GoogleFonts.poppins(fontSize: 10, fontWeight: FontWeight.w600, color: const Color(0xFFD81B60))),
                         const SizedBox(width: 3),
                         const Icon(Icons.arrow_forward_rounded, size: 12, color: Color(0xFFD81B60)),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Card Video Edukasi YouTube dari Admin — diputar langsung di dalam D-Care tanpa keluar aplikasi
+  Widget _buildAdminVideoCard(AdminArticleModel video) {
+    return GestureDetector(
+      onTap: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => InAppYoutubePlayerScreen(article: video),
+          ),
+        );
+      },
+      child: Container(
+        width: 230,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: const Color(0xFFD81B60).withValues(alpha: 0.28),
+            width: 1.2,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFFD81B60).withValues(alpha: 0.08),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Thumbnail 16:9 dengan overlay tombol Play & badge YouTube
+            SizedBox(
+              height: 126,
+              width: double.infinity,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  buildArticleThumbnailWidget(
+                    imageUrl: video.effectiveImageUrl,
+                    height: 126,
+                    borderRadius:
+                        const BorderRadius.vertical(top: Radius.circular(17)),
+                  ),
+                  Container(
+                    decoration: BoxDecoration(
+                      borderRadius:
+                          const BorderRadius.vertical(top: Radius.circular(17)),
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.black.withValues(alpha: 0.15),
+                          Colors.black.withValues(alpha: 0.45),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Center(
+                    child: Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE53935).withValues(alpha: 0.92),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 2),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.28),
+                            blurRadius: 8,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
+                      ),
+                      child: const Icon(
+                        Icons.play_arrow_rounded,
+                        color: Colors.white,
+                        size: 28,
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    top: 8,
+                    left: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE53935),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.smart_display_rounded,
+                            size: 11,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            'YouTube',
+                            style: GoogleFonts.poppins(
+                              fontSize: 8.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color:
+                                const Color(0xFFD81B60).withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            video.category,
+                            style: GoogleFonts.poppins(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFFD81B60),
+                            ),
+                          ),
+                        ),
+                        if (video.author.isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              video.author,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.poppins(
+                                fontSize: 9.5,
+                                color: const Color(0xFF757575),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      video.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.poppins(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF141414),
+                        height: 1.25,
+                      ),
+                    ),
+                    const Spacer(),
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.play_circle_outline_rounded,
+                          size: 13,
+                          color: Color(0xFFD81B60),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Tonton di D-Care',
+                          style: GoogleFonts.poppins(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: const Color(0xFFD81B60),
+                          ),
+                        ),
+                        const Spacer(),
+                        const Icon(
+                          Icons.arrow_forward_rounded,
+                          size: 12,
+                          color: Color(0xFFD81B60),
+                        ),
                       ],
                     ),
                   ],

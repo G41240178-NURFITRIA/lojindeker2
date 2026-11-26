@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
+import '../../features/patient/screens/in_app_youtube_player_screen.dart';
 import 'native_scraper_stub.dart' if (dart.library.io) 'native_scraper_io.dart';
 
 /// Model metadata hasil scraping otomatis dari URL website artikel
@@ -31,7 +32,7 @@ class ArticleScrapedMetadata {
   });
 }
 
-/// Model artikel yang dibuat admin dan disimpan di Firestore
+/// Model artikel & video edukasi yang dibuat admin dan disimpan di Firestore
 class AdminArticleModel {
   final String id;
   final String category;
@@ -45,6 +46,9 @@ class AdminArticleModel {
   final String sourceName;
   final String author;
   final String publishedDate;
+  final String contentType; // 'article' | 'video'
+  final String youtubeUrl;
+  final String youtubeVideoId;
   final DateTime createdAt;
   final DateTime? updatedAt;
 
@@ -61,34 +65,79 @@ class AdminArticleModel {
     this.sourceName = '',
     this.author = '',
     this.publishedDate = '',
+    this.contentType = 'article',
+    this.youtubeUrl = '',
+    this.youtubeVideoId = '',
     required this.createdAt,
     this.updatedAt,
   });
+
+  bool get isVideo =>
+      contentType == 'video' || youtubeVideoId.trim().isNotEmpty;
+
+  String get effectiveImageUrl {
+    final trimmed = imageUrl.trim();
+    if (trimmed.isNotEmpty) return trimmed;
+    final vid = youtubeVideoId.trim();
+    if (vid.isNotEmpty) return ArticleService.youtubeThumbnailUrl(vid);
+    return '';
+  }
 
   factory AdminArticleModel.fromFirestore(DocumentSnapshot doc) {
     final data = (doc.data() as Map<String, dynamic>?) ?? {};
     final rawImg = (data['imageUrl'] as String?)?.trim() ?? '';
     final cleanImg = rawImg.startsWith('assets/') ? '' : rawImg;
+    final rawYtUrl = (data['youtubeUrl'] as String?)?.trim() ?? '';
+    final rawSourceUrl = (data['sourceUrl'] as String?)?.trim() ?? '';
+    String ytId = (data['youtubeVideoId'] as String?)?.trim() ?? '';
+    if (ytId.isEmpty && rawYtUrl.isNotEmpty) {
+      ytId = ArticleService.extractYoutubeVideoId(rawYtUrl) ?? '';
+    }
+    if (ytId.isEmpty && ArticleService.isYoutubeUrl(rawSourceUrl)) {
+      ytId = ArticleService.extractYoutubeVideoId(rawSourceUrl) ?? '';
+    }
+    final rawType = (data['contentType'] as String?)?.trim() ?? '';
+    final resolvedType =
+        rawType.isNotEmpty ? rawType : (ytId.isNotEmpty ? 'video' : 'article');
+    final resolvedImg = cleanImg.isNotEmpty
+        ? cleanImg
+        : (ytId.isNotEmpty ? ArticleService.youtubeThumbnailUrl(ytId) : '');
+
     return AdminArticleModel(
       id: doc.id,
       category: data['category'] ?? 'Umum',
       title: data['title'] ?? '',
       subtitle: data['subtitle'] ?? '',
       content: data['content'] ?? '',
-      readTime: data['readTime'] ?? '3 menit baca',
+      readTime: data['readTime'] ??
+          (resolvedType == 'video' ? 'Video Edukasi' : '3 menit baca'),
       reviewer: data['reviewer'] ?? 'Tim Medis LojinDeker',
-      sourceUrl: data['sourceUrl'] ?? '',
-      imageUrl: cleanImg,
-      sourceName: data['sourceName'] ?? '',
+      sourceUrl: rawSourceUrl,
+      imageUrl: resolvedImg,
+      sourceName: data['sourceName'] ?? (resolvedType == 'video' ? 'YouTube' : ''),
       author: data['author'] ?? '',
       publishedDate: data['publishedDate'] ?? '',
+      contentType: resolvedType,
+      youtubeUrl: rawYtUrl.isNotEmpty
+          ? rawYtUrl
+          : (ytId.isNotEmpty ? 'https://www.youtube.com/watch?v=$ytId' : ''),
+      youtubeVideoId: ytId,
       createdAt: (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
       updatedAt: (data['updatedAt'] as Timestamp?)?.toDate(),
     );
   }
 
   Map<String, dynamic> toFirestore() {
-    final cleanImg = imageUrl.trim().startsWith('assets/') ? '' : imageUrl.trim();
+    final cleanImg =
+        imageUrl.trim().startsWith('assets/') ? '' : imageUrl.trim();
+    final resolvedYtId = youtubeVideoId.trim().isNotEmpty
+        ? youtubeVideoId.trim()
+        : (ArticleService.extractYoutubeVideoId(youtubeUrl) ?? '');
+    final resolvedImg = cleanImg.isNotEmpty
+        ? cleanImg
+        : (resolvedYtId.isNotEmpty
+            ? ArticleService.youtubeThumbnailUrl(resolvedYtId)
+            : '');
     return {
       'category': category,
       'title': title,
@@ -97,10 +146,13 @@ class AdminArticleModel {
       'readTime': readTime,
       'reviewer': reviewer,
       'sourceUrl': sourceUrl,
-      'imageUrl': cleanImg,
+      'imageUrl': resolvedImg,
       'sourceName': sourceName,
       'author': author,
       'publishedDate': publishedDate,
+      'contentType': contentType,
+      'youtubeUrl': youtubeUrl,
+      'youtubeVideoId': resolvedYtId,
       'createdAt': Timestamp.fromDate(createdAt),
       if (updatedAt != null) 'updatedAt': Timestamp.fromDate(updatedAt!),
     };
@@ -119,6 +171,9 @@ class AdminArticleModel {
     String? sourceName,
     String? author,
     String? publishedDate,
+    String? contentType,
+    String? youtubeUrl,
+    String? youtubeVideoId,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -135,6 +190,9 @@ class AdminArticleModel {
       sourceName: sourceName ?? this.sourceName,
       author: author ?? this.author,
       publishedDate: publishedDate ?? this.publishedDate,
+      contentType: contentType ?? this.contentType,
+      youtubeUrl: youtubeUrl ?? this.youtubeUrl,
+      youtubeVideoId: youtubeVideoId ?? this.youtubeVideoId,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -216,6 +274,7 @@ class ArticleService {
   }
 
   Future<void> _autoHealMissingArticleImage(AdminArticleModel article) async {
+    if (article.isVideo) return;
     if (article.id.isEmpty || _autoHealingIds.contains(article.id)) return;
     final targetUrl = article.sourceUrl.trim();
     if (targetUrl.isEmpty) return;
@@ -243,14 +302,131 @@ class ArticleService {
     }
   }
 
-  /// Tambah artikel baru ke Firestore
+  /// Ekstrak ID video YouTube (11 karakter) dari berbagai format URL YouTube
+  static String? extractYoutubeVideoId(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return null;
+
+    // Jika langsung berupa 11 karakter YouTube Video ID
+    final directIdRegex = RegExp(r'^[a-zA-Z0-9_-]{11}$');
+    if (directIdRegex.hasMatch(trimmed)) {
+      return trimmed;
+    }
+
+    String normalized = trimmed;
+    if (!normalized.startsWith('http://') && !normalized.startsWith('https://')) {
+      normalized = 'https://$normalized';
+    }
+
+    final uri = Uri.tryParse(normalized);
+    if (uri == null) return null;
+    final host = uri.host.toLowerCase();
+
+    if (host.contains('youtu.be')) {
+      final seg = uri.pathSegments.isNotEmpty ? uri.pathSegments.first : '';
+      if (directIdRegex.hasMatch(seg)) return seg;
+    }
+
+    if (host.contains('youtube.com') || host.contains('youtube-nocookie.com')) {
+      final vParam = uri.queryParameters['v'];
+      if (vParam != null && directIdRegex.hasMatch(vParam)) {
+        return vParam;
+      }
+      final segs = uri.pathSegments;
+      for (int i = 0; i < segs.length - 1; i++) {
+        final key = segs[i].toLowerCase();
+        if (key == 'embed' || key == 'shorts' || key == 'live' || key == 'v') {
+          final candidate = segs[i + 1];
+          if (directIdRegex.hasMatch(candidate)) return candidate;
+        }
+      }
+    }
+
+    final fallbackMatch = RegExp(
+      r'(?:v=|\/embed\/|\/shorts\/|\/live\/|youtu\.be\/)([a-zA-Z0-9_-]{11})',
+    ).firstMatch(trimmed);
+    return fallbackMatch?.group(1);
+  }
+
+  static bool isYoutubeUrl(String rawUrl) {
+    final lower = rawUrl.trim().toLowerCase();
+    return lower.contains('youtube.com') ||
+        lower.contains('youtu.be') ||
+        lower.contains('youtube-nocookie.com');
+  }
+
+  static String youtubeThumbnailUrl(String videoId) =>
+      'https://img.youtube.com/vi/${videoId.trim()}/hqdefault.jpg';
+
+  /// Ambil metadata video YouTube (judul, nama channel, thumbnail HD) via oEmbed (gratis, tanpa API key)
+  Future<ArticleScrapedMetadata?> fetchYoutubeMetadata(String rawUrl) async {
+    final videoId = extractYoutubeVideoId(rawUrl);
+    if (videoId == null || videoId.isEmpty) return null;
+
+    final canonicalUrl = 'https://www.youtube.com/watch?v=$videoId';
+    final thumbUrl = youtubeThumbnailUrl(videoId);
+    String title = '';
+    String author = '';
+
+    // 1. YouTube oEmbed resmi (support CORS di web & mobile)
+    try {
+      final oembedUri = Uri.parse(
+        'https://www.youtube.com/oembed?url=${Uri.encodeComponent(canonicalUrl)}&format=json',
+      );
+      final resp = await http.get(oembedUri).timeout(const Duration(seconds: 7));
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        title = (data['title'] as String?)?.trim() ?? '';
+        author = (data['author_name'] as String?)?.trim() ?? '';
+      }
+    } catch (e) {
+      debugPrint('⚠️ [ArticleService] YouTube oEmbed error: $e');
+    }
+
+    // 2. Fallback noembed.com jika oEmbed gagal
+    if (title.isEmpty) {
+      try {
+        final noembedUri = Uri.parse(
+          'https://noembed.com/embed?url=${Uri.encodeComponent(canonicalUrl)}',
+        );
+        final resp = await http.get(noembedUri).timeout(const Duration(seconds: 7));
+        if (resp.statusCode == 200) {
+          final data = jsonDecode(resp.body) as Map<String, dynamic>;
+          title = (data['title'] as String?)?.trim() ?? '';
+          author = (data['author_name'] as String?)?.trim() ?? author;
+        }
+      } catch (e) {
+        debugPrint('⚠️ [ArticleService] noembed fallback error: $e');
+      }
+    }
+
+    return ArticleScrapedMetadata(
+      title: title,
+      summary: author.isNotEmpty
+          ? 'Video edukasi kesehatan dari channel $author.'
+          : 'Video edukasi kesehatan untuk pasien D-Care.',
+      imageUrl: thumbUrl,
+      sourceName: author.isNotEmpty ? 'YouTube • $author' : 'YouTube',
+      author: author,
+      readTime: 'Video Edukasi',
+      originalUrl: canonicalUrl,
+    );
+  }
+
+  /// Tambah artikel/video baru ke Firestore
   Future<void> addArticle(AdminArticleModel article) async {
     await _col.add(article.toFirestore());
   }
 
-  /// Update / Edit artikel di Firestore secara real-time
+  /// Update / Edit artikel/video di Firestore secara real-time
   Future<void> updateArticle(AdminArticleModel article) async {
     final cleanImg = article.imageUrl.trim().startsWith('assets/') ? '' : article.imageUrl.trim();
+    final resolvedYtId = article.youtubeVideoId.trim().isNotEmpty
+        ? article.youtubeVideoId.trim()
+        : (extractYoutubeVideoId(article.youtubeUrl) ?? '');
+    final resolvedImg = cleanImg.isNotEmpty
+        ? cleanImg
+        : (resolvedYtId.isNotEmpty ? youtubeThumbnailUrl(resolvedYtId) : '');
     await _col.doc(article.id).update({
       'category': article.category,
       'title': article.title,
@@ -259,10 +435,13 @@ class ArticleService {
       'readTime': article.readTime,
       'reviewer': article.reviewer,
       'sourceUrl': article.sourceUrl,
-      'imageUrl': cleanImg,
+      'imageUrl': resolvedImg,
       'sourceName': article.sourceName,
       'author': article.author,
       'publishedDate': article.publishedDate,
+      'contentType': article.contentType,
+      'youtubeUrl': article.youtubeUrl,
+      'youtubeVideoId': resolvedYtId,
       'updatedAt': FieldValue.serverTimestamp(),
     });
   }
@@ -285,6 +464,9 @@ class ArticleService {
   Future<ArticleScrapedMetadata?> fetchMetadataFromUrl(String rawUrl) async {
     String url = rawUrl.trim();
     if (url.isEmpty) return null;
+    if (isYoutubeUrl(url)) {
+      return fetchYoutubeMetadata(url);
+    }
     if (!url.startsWith('http://') && !url.startsWith('https://')) {
       url = 'https://$url';
     }
@@ -1718,6 +1900,14 @@ Widget buildArticleThumbnailWidget({
 // ─────────────────────────────────────────────────────────────────────────────
 
 void showAdminArticleDetailSheet(BuildContext context, AdminArticleModel article) {
+  if (article.isVideo && article.youtubeVideoId.trim().isNotEmpty) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => InAppYoutubePlayerScreen(article: article),
+      ),
+    );
+    return;
+  }
   showModalBottomSheet(
     context: context,
     isScrollControlled: true,
@@ -1853,17 +2043,6 @@ void showAdminArticleDetailSheet(BuildContext context, AdminArticleModel article
                                 ),
                               ),
                             ),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.timer_outlined, size: 14, color: Color(0xFF9E9E9E)),
-                                const SizedBox(width: 4),
-                                Text(
-                                  currentArticle.readTime,
-                                  style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF9E9E9E)),
-                                ),
-                              ],
-                            ),
                             if (currentArticle.publishedDate.isNotEmpty)
                               Row(
                                 mainAxisSize: MainAxisSize.min,
@@ -1910,80 +2089,64 @@ void showAdminArticleDetailSheet(BuildContext context, AdminArticleModel article
                             ),
                           ),
                         ],
-                        const SizedBox(height: 14),
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF9FAFB),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: const Color(0xFFE5E7EB)),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  const Icon(Icons.verified_user_rounded, size: 17, color: Color(0xFF2E7D32)),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      'Ditinjau oleh: ${currentArticle.reviewer}',
-                                      style: GoogleFonts.poppins(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: const Color(0xFF2E7D32),
+                        if (currentArticle.author.isNotEmpty ||
+                            currentArticle.sourceName.isNotEmpty ||
+                            currentArticle.sourceUrl.isNotEmpty) ...[
+                          const SizedBox(height: 14),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF9FAFB),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: const Color(0xFFE5E7EB)),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (currentArticle.author.isNotEmpty)
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.person_outline_rounded, size: 16, color: Color(0xFF374151)),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          'Penulis: ${currentArticle.author}',
+                                          style: GoogleFonts.poppins(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w500,
+                                            color: const Color(0xFF374151),
+                                          ),
+                                        ),
                                       ),
-                                    ),
+                                    ],
                                   ),
-                                ],
-                              ),
-                              if (currentArticle.author.isNotEmpty) ...[
-                                const Padding(
-                                  padding: EdgeInsets.symmetric(vertical: 6),
-                                  child: Divider(height: 1, color: Color(0xFFE5E7EB)),
-                                ),
-                                Row(
-                                  children: [
-                                    const Icon(Icons.person_outline_rounded, size: 16, color: Color(0xFF374151)),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        'Penulis: ${currentArticle.author}',
-                                        style: GoogleFonts.poppins(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w500,
-                                          color: const Color(0xFF374151),
+                                if (currentArticle.author.isNotEmpty &&
+                                    (currentArticle.sourceName.isNotEmpty || currentArticle.sourceUrl.isNotEmpty))
+                                  const Padding(
+                                    padding: EdgeInsets.symmetric(vertical: 6),
+                                    child: Divider(height: 1, color: Color(0xFFE5E7EB)),
+                                  ),
+                                if (currentArticle.sourceName.isNotEmpty || currentArticle.sourceUrl.isNotEmpty)
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.language_rounded, size: 16, color: Color(0xFFD81B60)),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          'Sumber Resmi: ${currentArticle.sourceName.isNotEmpty ? currentArticle.sourceName : "Website Edukasi Kesehatan"}',
+                                          style: GoogleFonts.poppins(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w500,
+                                            color: const Color(0xFFD81B60),
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                  ],
-                                ),
+                                    ],
+                                  ),
                               ],
-                              if (currentArticle.sourceName.isNotEmpty || currentArticle.sourceUrl.isNotEmpty) ...[
-                                const Padding(
-                                  padding: EdgeInsets.symmetric(vertical: 6),
-                                  child: Divider(height: 1, color: Color(0xFFE5E7EB)),
-                                ),
-                                Row(
-                                  children: [
-                                    const Icon(Icons.language_rounded, size: 16, color: Color(0xFFD81B60)),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        'Sumber Resmi: ${currentArticle.sourceName.isNotEmpty ? currentArticle.sourceName : "Website Edukasi Kesehatan"}',
-                                        style: GoogleFonts.poppins(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w500,
-                                          color: const Color(0xFFD81B60),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ],
+                            ),
                           ),
-                        ),
+                        ],
                         const SizedBox(height: 20),
                         _buildFormattedArticleBody(currentArticle.content),
                         const SizedBox(height: 28),
@@ -2344,10 +2507,6 @@ class _InAppArticleReaderScreenState extends State<InAppArticleReaderScreen> {
                             ),
                           ),
                         ),
-                      Text(
-                        '• ${article.readTime}',
-                        style: GoogleFonts.poppins(fontSize: 11.5, color: _textColor.withValues(alpha: 0.7)),
-                      ),
                       if (article.publishedDate.isNotEmpty)
                         Text(
                           '• ${article.publishedDate}',
@@ -2387,25 +2546,8 @@ class _InAppArticleReaderScreenState extends State<InAppArticleReaderScreen> {
                       ),
                     ),
                   ],
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      const Icon(Icons.verified_user_rounded, size: 16, color: Color(0xFF2E7D32)),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          'Ditinjau oleh: ${article.reviewer}',
-                          style: GoogleFonts.poppins(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: const Color(0xFF2E7D32),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
                   if (article.author.isNotEmpty) ...[
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 14),
                     Row(
                       children: [
                         Icon(Icons.person_outline_rounded, size: 16, color: _textColor.withValues(alpha: 0.8)),
