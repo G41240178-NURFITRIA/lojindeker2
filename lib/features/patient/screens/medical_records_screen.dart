@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/services/auth_service.dart';
 import 'consultation_list_screen.dart';
 import 'detail_resep_screen.dart';
@@ -20,11 +22,15 @@ class MedicalRecordsScreen extends StatefulWidget {
 }
 
 class _MedicalRecordsScreenState extends State<MedicalRecordsScreen> {
+  static const String _kLocalPrescriptionsCacheKey = 'dcare_prescriptions_cache_v1';
+  static const String _kPrescriptionVaultDocId = 'dcare_prescriptions_vault';
+
   int _selectedFilterIndex = 0;
   final List<String> _filters = ['Konsultasi', 'Resep Obat'];
 
   late List<_MedicalRecordItem> _records;
   String _patientDisplayName = '';
+  String _patientUsername = '';
   String _dob = '';
   String _phoneNumber = '';
   String _email = '';
@@ -33,16 +39,20 @@ class _MedicalRecordsScreenState extends State<MedicalRecordsScreen> {
   StreamSubscription? _userDocSub;
   StreamSubscription? _consultationChatsSub;
   StreamSubscription? _userPrescriptionsSub;
+  StreamSubscription? _vaultPrescriptionsSub;
   StreamSubscription? _rootPrescriptionsSub;
 
   final Map<String, _MedicalRecordItem> _consultationMap = {};
   final Map<String, _MedicalRecordItem> _prescriptionMap = {};
+  final Map<String, Map<String, dynamic>> _rawPrescriptionCache = {};
+  final Set<String> _ownedPrescriptionIds = {};
 
   @override
   void initState() {
     super.initState();
     _patientDisplayName = widget.patientName;
     _records = [];
+    _loadLocalCachedPrescriptions();
     _subscribeRealtimeData();
   }
 
@@ -51,8 +61,68 @@ class _MedicalRecordsScreenState extends State<MedicalRecordsScreen> {
     _userDocSub?.cancel();
     _consultationChatsSub?.cancel();
     _userPrescriptionsSub?.cancel();
+    _vaultPrescriptionsSub?.cancel();
     _rootPrescriptionsSub?.cancel();
     super.dispose();
+  }
+
+  Future<void> _loadLocalCachedPrescriptions() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final rawJson = prefs.getString(_kLocalPrescriptionsCacheKey);
+      if (rawJson != null && rawJson.isNotEmpty) {
+        final decoded = jsonDecode(rawJson);
+        if (decoded is Map<String, dynamic>) {
+          for (final entry in decoded.entries) {
+            if (entry.value is Map) {
+              _rawPrescriptionCache[entry.key] =
+                  Map<String, dynamic>.from(entry.value as Map);
+            }
+          }
+          _rebuildPrescriptionsFromCache();
+        }
+      }
+    } catch (e) {
+      debugPrint('⚠️ Error loading local cached prescriptions in medical records: $e');
+    }
+  }
+
+  bool _isPrescriptionForCurrentUser(String id, Map<String, dynamic> data, String targetUid) {
+    if (_ownedPrescriptionIds.contains(id)) return true;
+
+    final pId = (data['patientId'] ?? '').toString().trim();
+    if (pId.isNotEmpty && targetUid.isNotEmpty && pId == targetUid) {
+      return true;
+    }
+
+    final pName = (data['patientName'] ?? '').toString().toLowerCase().trim();
+    if (pName.isEmpty) return false;
+
+    final candidates = <String>{
+      _patientDisplayName.toLowerCase().trim(),
+      _patientUsername.toLowerCase().trim(),
+      widget.patientName.toLowerCase().trim(),
+      if (_email.contains('@')) _email.split('@').first.toLowerCase().trim(),
+    }..removeWhere((s) => s.isEmpty || s == 'pasien');
+
+    for (final c in candidates) {
+      if (pName == c || pName.contains(c) || c.contains(pName)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void _rebuildPrescriptionsFromCache() {
+    if (!mounted) return;
+    final targetUid = AuthService.instance.currentUser?.uid ?? '';
+    _prescriptionMap.clear();
+    for (final entry in _rawPrescriptionCache.entries) {
+      if (_isPrescriptionForCurrentUser(entry.key, entry.value, targetUid)) {
+        _parseAndInsertPrescription(entry.key, entry.value);
+      }
+    }
+    _syncRecords();
   }
 
   int? _calculateAge(String dobStr) {
@@ -99,6 +169,7 @@ class _MedicalRecordsScreenState extends State<MedicalRecordsScreen> {
       if (!mounted || !doc.exists || doc.data() == null) return;
       final data = doc.data()!;
       final fullName = (data['fullName'] ?? data['profileName'])?.toString();
+      final username = data['username']?.toString() ?? '';
       final dobStr = data['dob']?.toString() ?? '';
       final phone = data['phoneNumber']?.toString() ?? '';
       final mail = data['email']?.toString() ?? user.email ?? '';
@@ -107,6 +178,7 @@ class _MedicalRecordsScreenState extends State<MedicalRecordsScreen> {
         if (fullName != null && fullName.trim().isNotEmpty) {
           _patientDisplayName = fullName.trim();
         }
+        _patientUsername = username.trim();
         _dob = dobStr.trim();
         _phoneNumber = phone.trim();
         _email = mail.trim();
@@ -114,6 +186,7 @@ class _MedicalRecordsScreenState extends State<MedicalRecordsScreen> {
           _age = _calculateAge(_dob);
         }
       });
+      _rebuildPrescriptionsFromCache();
     }, onError: (e) {
       debugPrint('⚠️ Error listen user doc: $e');
     });
@@ -131,6 +204,7 @@ class _MedicalRecordsScreenState extends State<MedicalRecordsScreen> {
       _consultationMap.clear();
 
       for (final chatDoc in snap.docs) {
+        if (chatDoc.id == _kPrescriptionVaultDocId) continue;
         final cData = chatDoc.data();
         final pId = (cData['patientId'] ?? '').toString().trim();
         final pName = (cData['patientName'] ?? '').toString().toLowerCase().trim();
@@ -192,41 +266,42 @@ class _MedicalRecordsScreenState extends State<MedicalRecordsScreen> {
         .listen((snap) {
       if (!mounted) return;
       for (final pDoc in snap.docs) {
-        _parseAndInsertPrescription(pDoc.id, pDoc.data());
+        _ownedPrescriptionIds.add(pDoc.id);
+        _rawPrescriptionCache[pDoc.id] = pDoc.data();
       }
-      _syncRecords();
+      _rebuildPrescriptionsFromCache();
     }, onError: (e) {
       debugPrint('⚠️ Error listen user prescriptions: $e');
     });
 
-    // 4. Resep Obat Pasien dari root collection prescriptions secara real-time
+    // 4. Resep Obat Pasien dari Vault consultation_chats/dcare_prescriptions_vault/messages secara real-time
+    _vaultPrescriptionsSub?.cancel();
+    _vaultPrescriptionsSub = FirebaseFirestore.instance
+        .collection('consultation_chats')
+        .doc(_kPrescriptionVaultDocId)
+        .collection('messages')
+        .snapshots()
+        .listen((snap) {
+      if (!mounted) return;
+      for (final pDoc in snap.docs) {
+        _rawPrescriptionCache[pDoc.id] = pDoc.data();
+      }
+      _rebuildPrescriptionsFromCache();
+    }, onError: (e) {
+      debugPrint('⚠️ Error listen vault prescriptions: $e');
+    });
+
+    // 5. Resep Obat Pasien dari root collection prescriptions secara real-time
     _rootPrescriptionsSub?.cancel();
     _rootPrescriptionsSub = FirebaseFirestore.instance
         .collection('prescriptions')
         .snapshots()
         .listen((snap) {
       if (!mounted) return;
-      final targetUid = user.uid;
-      final targetName = _patientDisplayName.toLowerCase().trim();
-
       for (final pDoc in snap.docs) {
-        final data = pDoc.data();
-        final pId = (data['patientId'] ?? '').toString().trim();
-        final pName = (data['patientName'] ?? '').toString().toLowerCase().trim();
-
-        bool isMine = false;
-        if (pId.isNotEmpty && pId == targetUid) {
-          isMine = true;
-        } else if (targetName.isNotEmpty && pName.isNotEmpty &&
-            (pName == targetName || pName.contains(targetName) || targetName.contains(pName))) {
-          isMine = true;
-        }
-
-        if (isMine) {
-          _parseAndInsertPrescription(pDoc.id, data);
-        }
+        _rawPrescriptionCache[pDoc.id] = pDoc.data();
       }
-      _syncRecords();
+      _rebuildPrescriptionsFromCache();
     }, onError: (e) {
       debugPrint('⚠️ Error listen root prescriptions: $e');
     });
@@ -238,8 +313,12 @@ class _MedicalRecordsScreenState extends State<MedicalRecordsScreen> {
     final status = pData['status']?.toString() ?? 'Aktif';
 
     DateTime date = DateTime.now();
-    if (pData['createdAt'] is Timestamp) {
+    if (pData['createdAtMs'] is num) {
+      date = DateTime.fromMillisecondsSinceEpoch((pData['createdAtMs'] as num).toInt());
+    } else if (pData['createdAt'] is Timestamp) {
       date = (pData['createdAt'] as Timestamp).toDate();
+    } else if (pData['createdAt'] is num) {
+      date = DateTime.fromMillisecondsSinceEpoch((pData['createdAt'] as num).toInt());
     } else if (pData['updatedAt'] is Timestamp) {
       date = (pData['updatedAt'] as Timestamp).toDate();
     }

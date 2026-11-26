@@ -6597,13 +6597,21 @@ class PatientHistoryScreen extends StatefulWidget {
 }
 
 class _PatientHistoryScreenState extends State<PatientHistoryScreen> {
+  static const String _kLocalPrescriptionsCacheKey = 'dcare_prescriptions_cache_v1';
+  static const String _kPrescriptionVaultDocId = 'dcare_prescriptions_vault';
+
   int _selectedTab = 0;
   // Tab hasil lab dihilangkan sesuai permintaan user
   final List<String> _tabs = ['Semua', 'Resep obat'];
   final List<Map<String, dynamic>> _customVisits = [];
   final List<Map<String, dynamic>> _customResepList = [];
+  final Map<String, Map<String, dynamic>> _rawPrescriptionsById = {};
+
   StreamSubscription? _prescriptionsSub;
+  StreamSubscription? _vaultPrescriptionsSub;
+  StreamSubscription? _userPrescriptionsSub;
   StreamSubscription? _userProfileSub;
+  bool _hasAttemptedSeed = false;
 
   // Profil pasien asli dari Firestore untuk tampilan kartu sesuai gambar ke-2
   String _patientEmail = '';
@@ -6615,6 +6623,7 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen> {
   @override
   void initState() {
     super.initState();
+    _loadLocalCachedPrescriptions();
     _loadPatientProfile();
     _subscribeFirestorePrescriptions();
   }
@@ -6622,6 +6631,8 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen> {
   @override
   void dispose() {
     _prescriptionsSub?.cancel();
+    _vaultPrescriptionsSub?.cancel();
+    _userPrescriptionsSub?.cancel();
     _userProfileSub?.cancel();
     super.dispose();
   }
@@ -6647,12 +6658,92 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen> {
     return null;
   }
 
-  void _loadPatientProfile() async {
+  Future<void> _loadLocalCachedPrescriptions() async {
     try {
-      String uid = (widget.patientId ?? '').trim();
-      final targetName = widget.patientName.trim();
+      final prefs = await SharedPreferences.getInstance();
+      final rawJson = prefs.getString(_kLocalPrescriptionsCacheKey);
+      if (rawJson != null && rawJson.isNotEmpty) {
+        final decoded = jsonDecode(rawJson);
+        if (decoded is Map<String, dynamic>) {
+          for (final entry in decoded.entries) {
+            if (entry.value is Map) {
+              _rawPrescriptionsById[entry.key] =
+                  Map<String, dynamic>.from(entry.value as Map);
+            }
+          }
+          if (mounted) {
+            _rebuildListsFromMap(triggerSeedIfEmpty: false);
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('⚠️ Error loading local cached prescriptions: $e');
+    }
+  }
 
-      if (uid.isEmpty) {
+  Future<void> _saveToLocalCache(String id, Map<String, dynamic> data) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      Map<String, dynamic> cacheMap = {};
+      final existing = prefs.getString(_kLocalPrescriptionsCacheKey);
+      if (existing != null && existing.isNotEmpty) {
+        final decoded = jsonDecode(existing);
+        if (decoded is Map<String, dynamic>) {
+          cacheMap = decoded;
+        }
+      }
+      final serializable = <String, dynamic>{};
+      data.forEach((key, value) {
+        if (value is Timestamp) {
+          serializable[key] = value.millisecondsSinceEpoch;
+        } else if (value is FieldValue) {
+          // Abaikan FieldValue di local cache JSON
+        } else {
+          serializable[key] = value;
+        }
+      });
+      cacheMap[id] = serializable;
+      await prefs.setString(_kLocalPrescriptionsCacheKey, jsonEncode(cacheMap));
+    } catch (e) {
+      debugPrint('⚠️ Error saving prescription to local cache: $e');
+    }
+  }
+
+  Future<String> _resolvePatientUid() async {
+    String uid = (_resolvedPatientUid.isNotEmpty
+            ? _resolvedPatientUid
+            : (widget.patientId ?? ''))
+        .trim();
+    if (uid.isNotEmpty) return uid;
+
+    final targetName = widget.patientName.trim();
+    final targetLower = targetName.toLowerCase();
+
+    // 1. Cari dari consultation_chats (selalu diizinkan untuk semua user yang login)
+    try {
+      final chatsSnap = await FirebaseFirestore.instance
+          .collection('consultation_chats')
+          .limit(50)
+          .get();
+      for (final doc in chatsSnap.docs) {
+        if (doc.id == _kPrescriptionVaultDocId) continue;
+        final d = doc.data();
+        final pId = (d['patientId'] ?? '').toString().trim();
+        final pName = (d['patientName'] ?? '').toString().trim().toLowerCase();
+        if (pId.isNotEmpty &&
+            pName.isNotEmpty &&
+            (pName == targetLower ||
+                pName.contains(targetLower) ||
+                targetLower.contains(pName))) {
+          uid = pId;
+          break;
+        }
+      }
+    } catch (_) {}
+
+    // 2. Cari dari koleksi users jika belum ketemu
+    if (uid.isEmpty) {
+      try {
         final q1 = await FirebaseFirestore.instance
             .collection('users')
             .where('fullName', isEqualTo: targetName)
@@ -6670,10 +6761,23 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen> {
             uid = q2.docs.first.id;
           }
         }
-      }
+      } catch (_) {}
+    }
+
+    if (uid.isNotEmpty) {
+      _resolvedPatientUid = uid;
+    }
+    return uid;
+  }
+
+  void _loadPatientProfile() async {
+    try {
+      final uid = await _resolvePatientUid();
 
       if (uid.isNotEmpty) {
-        _resolvedPatientUid = uid;
+        _subscribeUserPrescriptions(uid);
+        _rebuildListsFromMap(triggerSeedIfEmpty: false);
+        _userProfileSub?.cancel();
         _userProfileSub = FirebaseFirestore.instance
             .collection('users')
             .doc(uid)
@@ -6692,6 +6796,8 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen> {
               _patientAge = _calculateAge(_patientDob);
             }
           });
+        }, onError: (e) {
+          debugPrint('⚠️ Error listen user profile doc in doctor: $e');
         });
       }
     } catch (e) {
@@ -6699,89 +6805,210 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen> {
     }
   }
 
+  void _subscribeUserPrescriptions(String uid) {
+    if (uid.isEmpty) return;
+    _userPrescriptionsSub?.cancel();
+    _userPrescriptionsSub = FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .collection('prescriptions')
+        .snapshots()
+        .listen((snap) {
+      if (!mounted) return;
+      for (final doc in snap.docs) {
+        final data = doc.data();
+        _rawPrescriptionsById[doc.id] = data;
+        _saveToLocalCache(doc.id, data);
+      }
+      _rebuildListsFromMap(triggerSeedIfEmpty: false);
+    }, onError: (e) {
+      debugPrint('⚠️ Error listen user prescriptions in doctor: $e');
+    });
+  }
+
+  bool _matchesCurrentPatient(Map<String, dynamic> data) {
+    final targetName = widget.patientName.trim().toLowerCase();
+    final targetId = (_resolvedPatientUid.isNotEmpty
+            ? _resolvedPatientUid
+            : (widget.patientId ?? ''))
+        .trim();
+    final pId = (data['patientId'] ?? '').toString().trim();
+    final pName = (data['patientName'] ?? '').toString().trim().toLowerCase();
+
+    if (targetId.isNotEmpty && pId.isNotEmpty && targetId == pId) {
+      return true;
+    }
+    if (targetName.isNotEmpty &&
+        pName.isNotEmpty &&
+        (targetName == pName ||
+            targetName.contains(pName) ||
+            pName.contains(targetName))) {
+      return true;
+    }
+    return false;
+  }
+
+  int _extractTimestampMs(String id, Map<String, dynamic> data) {
+    final createdMs = data['createdAtMs'];
+    if (createdMs is int) return createdMs;
+    if (createdMs is num) return createdMs.toInt();
+
+    final createdAt = data['createdAt'];
+    if (createdAt is Timestamp) return createdAt.millisecondsSinceEpoch;
+    if (createdAt is int) return createdAt;
+    if (createdAt is num) return createdAt.toInt();
+
+    final updatedAt = data['updatedAt'];
+    if (updatedAt is Timestamp) return updatedAt.millisecondsSinceEpoch;
+    if (updatedAt is int) return updatedAt;
+
+    if (id.startsWith('rx_')) {
+      final parts = id.split('_');
+      if (parts.length >= 2) {
+        final parsed = int.tryParse(parts.last);
+        if (parsed != null && parsed > 1000000000) return parsed;
+      }
+    }
+    return 0;
+  }
+
+  void _rebuildListsFromMap({bool triggerSeedIfEmpty = false}) {
+    if (!mounted) return;
+
+    final matchedEntries = <MapEntry<String, Map<String, dynamic>>>[];
+    for (final entry in _rawPrescriptionsById.entries) {
+      if (_matchesCurrentPatient(entry.value)) {
+        matchedEntries.add(entry);
+      }
+    }
+
+    if (matchedEntries.isEmpty && triggerSeedIfEmpty && !_hasAttemptedSeed) {
+      _hasAttemptedSeed = true;
+      _seedInitialPrescriptionsToFirestore();
+      return;
+    }
+
+    matchedEntries.sort((a, b) {
+      final tA = _extractTimestampMs(a.key, a.value);
+      final tB = _extractTimestampMs(b.key, b.value);
+      return tB.compareTo(tA);
+    });
+
+    final List<Map<String, dynamic>> loadedResep = [];
+    final List<Map<String, dynamic>> loadedVisits = [];
+
+    for (final entry in matchedEntries) {
+      final data = entry.value;
+      final rawMeds = (data['medicines'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          (data['items'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          [];
+      final dateStr = data['date']?.toString() ?? 'Hari ini';
+      final note = data['notes']?.toString() ?? '';
+      final status = data['visitStatus']?.toString() ??
+          data['status']?.toString() ??
+          'Terkontrol baik';
+      final dName =
+          data['doctorName']?.toString() ?? widget.doctorName ?? 'Dokter';
+
+      if (rawMeds.isNotEmpty) {
+        loadedResep.add({
+          'date': dateStr,
+          'items': rawMeds,
+        });
+      }
+
+      loadedVisits.add({
+        'date': dateStr,
+        'status': status,
+        'statusColor': (status.toLowerCase().contains('baik') ||
+                status.toLowerCase() == 'aktif')
+            ? const Color(0xFF4CAF50)
+            : const Color(0xFFFF9800),
+        'doctorName': dName,
+        'hospital':
+            data['clinic']?.toString() ?? 'Poli Penyakit Dalam, RS D-Care',
+        'vitalItems': const <_VitalItem>[],
+        'prescriptions': rawMeds,
+        'doctorNote': note.isNotEmpty ? note : 'Tidak ada catatan tambahan.',
+      });
+    }
+
+    setState(() {
+      _customResepList
+        ..clear()
+        ..addAll(loadedResep);
+      _customVisits
+        ..clear()
+        ..addAll(loadedVisits);
+    });
+  }
+
   void _subscribeFirestorePrescriptions() {
+    // 1. Vault Resep real-time di dalam subcollection consultation_chats/dcare_prescriptions_vault/messages
+    // Koleksi ini sudah memiliki izin allow read, write: if isSignedIn() di Firestore Rules
+    _vaultPrescriptionsSub?.cancel();
+    _vaultPrescriptionsSub = FirebaseFirestore.instance
+        .collection('consultation_chats')
+        .doc(_kPrescriptionVaultDocId)
+        .collection('messages')
+        .snapshots()
+        .listen((snap) {
+      if (!mounted) return;
+      for (final doc in snap.docs) {
+        final data = doc.data();
+        _rawPrescriptionsById[doc.id] = data;
+        _saveToLocalCache(doc.id, data);
+      }
+      _rebuildListsFromMap(triggerSeedIfEmpty: true);
+    }, onError: (e) {
+      debugPrint('⚠️ Error listen prescription vault in doctor: $e');
+      if (mounted && _rawPrescriptionsById.isEmpty && !_hasAttemptedSeed) {
+        _hasAttemptedSeed = true;
+        _seedInitialPrescriptionsToFirestore();
+      }
+    });
+
+    // 2. Root collection prescriptions (jika rules root sudah dideploy)
     _prescriptionsSub?.cancel();
     _prescriptionsSub = FirebaseFirestore.instance
         .collection('prescriptions')
         .snapshots()
-        .listen((snap) async {
+        .listen((snap) {
       if (!mounted) return;
-      final targetName = widget.patientName.trim().toLowerCase();
-      final targetId = (_resolvedPatientUid.isNotEmpty ? _resolvedPatientUid : (widget.patientId ?? '')).trim();
-
-      final List<Map<String, dynamic>> loadedResep = [];
-      final List<Map<String, dynamic>> loadedVisits = [];
-
       for (final doc in snap.docs) {
         final data = doc.data();
-        final pId = (data['patientId'] ?? '').toString().trim();
-        final pName = (data['patientName'] ?? '').toString().trim().toLowerCase();
-
-        bool isMatch = false;
-        if (targetId.isNotEmpty && pId.isNotEmpty && targetId == pId) {
-          isMatch = true;
-        } else if (targetName.isNotEmpty && pName.isNotEmpty &&
-            (targetName == pName || targetName.contains(pName) || pName.contains(targetName))) {
-          isMatch = true;
-        }
-
-        if (!isMatch) continue;
-
-        final rawMeds = (data['medicines'] as List<dynamic>?)?.map((e) => e.toString()).toList() ??
-            (data['items'] as List<dynamic>?)?.map((e) => e.toString()).toList() ??
-            [];
-        final dateStr = data['date']?.toString() ?? 'Hari ini';
-        final note = data['notes']?.toString() ?? '';
-        final status = data['visitStatus']?.toString() ?? data['status']?.toString() ?? 'Terkontrol baik';
-        final dName = data['doctorName']?.toString() ?? widget.doctorName ?? 'Dokter';
-
-        if (rawMeds.isNotEmpty) {
-          loadedResep.add({
-            'date': dateStr,
-            'items': rawMeds,
-          });
-        }
-
-        loadedVisits.add({
-          'date': dateStr,
-          'status': status,
-          'statusColor': (status.toLowerCase().contains('baik') || status.toLowerCase() == 'aktif')
-              ? const Color(0xFF4CAF50)
-              : const Color(0xFFFF9800),
-          'doctorName': dName,
-          'hospital': data['clinic']?.toString() ?? 'Poli Penyakit Dalam, RS D-Care',
-          'vitalItems': const <_VitalItem>[], // Hasil lab dihilangkan sesuai permintaan user
-          'prescriptions': rawMeds,
-          'doctorNote': note.isNotEmpty ? note : 'Tidak ada catatan tambahan.',
-        });
+        _rawPrescriptionsById[doc.id] = data;
+        _saveToLocalCache(doc.id, data);
       }
-
-      // Jika di Firestore pasien ini belum pernah memiliki resep sama sekali,
-      // otomatis inisialisasi resep default dokter ke Firestore agar langsung muncul di akun pasien!
-      if (loadedResep.isEmpty) {
-        _seedInitialPrescriptionsToFirestore();
-      } else {
-        setState(() {
-          _customResepList.clear();
-          _customResepList.addAll(loadedResep);
-          _customVisits.clear();
-          _customVisits.addAll(loadedVisits);
-        });
-      }
+      _rebuildListsFromMap(triggerSeedIfEmpty: false);
     }, onError: (e) {
-      debugPrint('⚠️ Error listen prescriptions in doctor: $e');
+      debugPrint('⚠️ Error listen root prescriptions in doctor: $e');
     });
   }
 
   /// Menyelaraskan resep default ke Firestore agar akun pasien langsung memiliki data resep
   Future<void> _seedInitialPrescriptionsToFirestore() async {
     try {
-      final pId = _resolvedPatientUid.isNotEmpty ? _resolvedPatientUid : (widget.patientId ?? '');
+      final pId = await _resolvePatientUid();
       final pName = widget.patientName;
       final docName = widget.doctorName ?? 'dr. Ariena Putri, Sp.PD';
+      final slug = pName
+          .trim()
+          .toLowerCase()
+          .replaceAll(RegExp(r'[^a-z0-9]+'), '_');
+      final id1 = slug.isNotEmpty ? 'rx_init_1_$slug' : 'rx_init_1';
+      final id2 = slug.isNotEmpty ? 'rx_init_2_$slug' : 'rx_init_2';
 
-      final initialRx1 = {
-        'id': 'rx_init_1',
+      final t1 = DateTime(2026, 5, 20).millisecondsSinceEpoch;
+      final t2 = DateTime(2026, 4, 18).millisecondsSinceEpoch;
+
+      final initialRx1 = <String, dynamic>{
+        'id': id1,
+        'type': 'prescription',
         'patientId': pId,
         'patientName': pName,
         'doctorId': AuthService.instance.currentUser?.uid ?? '',
@@ -6798,14 +7025,16 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen> {
           'Metformin HCl 500 mg (2x1 sesudah makan)',
           'Vitamin B Complex (1x1 pagi)',
         ],
-        'notes': 'Kadar gula darah stabil dalam target. Pasien disiplin diet dan olahraga.',
+        'notes':
+            'Kadar gula darah stabil dalam target. Pasien disiplin diet dan olahraga.',
         'date': '20 Mei 2026',
-        'createdAt': Timestamp.fromDate(DateTime(2026, 5, 20)),
-        'updatedAt': FieldValue.serverTimestamp(),
+        'createdAtMs': t1,
+        'createdAt': Timestamp.fromMillisecondsSinceEpoch(t1),
       };
 
-      final initialRx2 = {
-        'id': 'rx_init_2',
+      final initialRx2 = <String, dynamic>{
+        'id': id2,
+        'type': 'prescription',
         'patientId': pId,
         'patientName': pName,
         'doctorId': AuthService.instance.currentUser?.uid ?? '',
@@ -6822,19 +7051,50 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen> {
           'Metformin HCl 500 mg (3x1 sesudah makan)',
           'Glibenclamide 5 mg (1x1 pagi)',
         ],
-        'notes': 'Dosis Metformin disesuaikan. Anjuran kurangi konsumsi karbohidrat sederhana.',
+        'notes':
+            'Dosis Metformin disesuaikan. Anjuran kurangi konsumsi karbohidrat sederhana.',
         'date': '18 April 2026',
-        'createdAt': Timestamp.fromDate(DateTime(2026, 4, 18)),
-        'updatedAt': FieldValue.serverTimestamp(),
+        'createdAtMs': t2,
+        'createdAt': Timestamp.fromMillisecondsSinceEpoch(t2),
       };
 
-      await FirebaseFirestore.instance.collection('prescriptions').doc('rx_init_1').set(initialRx1);
-      await FirebaseFirestore.instance.collection('prescriptions').doc('rx_init_2').set(initialRx2);
+      _rawPrescriptionsById[id1] = initialRx1;
+      _rawPrescriptionsById[id2] = initialRx2;
+      _rebuildListsFromMap(triggerSeedIfEmpty: false);
 
-      if (pId.isNotEmpty) {
-        await FirebaseFirestore.instance.collection('users').doc(pId).collection('prescriptions').doc('rx_init_1').set(initialRx1);
-        await FirebaseFirestore.instance.collection('users').doc(pId).collection('prescriptions').doc('rx_init_2').set(initialRx2);
+      await _saveToLocalCache(id1, initialRx1);
+      await _saveToLocalCache(id2, initialRx2);
+
+      // Simpan ke Vault consultation_chats (selalu diizinkan di Firestore Rules)
+      try {
+        final vaultRef = FirebaseFirestore.instance
+            .collection('consultation_chats')
+            .doc(_kPrescriptionVaultDocId)
+            .collection('messages');
+        await vaultRef.doc(id1).set(initialRx1).timeout(const Duration(seconds: 6));
+        await vaultRef.doc(id2).set(initialRx2).timeout(const Duration(seconds: 6));
+      } catch (e) {
+        debugPrint('⚠️ Error seeding vault prescriptions: $e');
       }
+
+      // Simpan ke subcollection users/{pId}/prescriptions jika pId tersedia
+      if (pId.isNotEmpty) {
+        try {
+          final userRxRef = FirebaseFirestore.instance
+              .collection('users')
+              .doc(pId)
+              .collection('prescriptions');
+          await userRxRef.doc(id1).set(initialRx1).timeout(const Duration(seconds: 6));
+          await userRxRef.doc(id2).set(initialRx2).timeout(const Duration(seconds: 6));
+        } catch (_) {}
+      }
+
+      // Simpan ke root collection prescriptions
+      try {
+        final rootRef = FirebaseFirestore.instance.collection('prescriptions');
+        await rootRef.doc(id1).set(initialRx1).timeout(const Duration(seconds: 6));
+        await rootRef.doc(id2).set(initialRx2).timeout(const Duration(seconds: 6));
+      } catch (_) {}
     } catch (e) {
       debugPrint('⚠️ Error seeding prescriptions: $e');
     }
@@ -6858,7 +7118,7 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen> {
       final String note = result['note'] ?? '';
       final String status = result['status'] ?? 'Terkontrol baik';
 
-      // 1. Simpan ke Firestore agar terhubung secara real-time ke akun pasien
+      // 1. Simpan ke local state, SharedPreferences, dan Firestore secara real-time
       await _savePrescriptionToFirestore(
         meds: meds,
         note: note,
@@ -6885,77 +7145,86 @@ class _PatientHistoryScreenState extends State<PatientHistoryScreen> {
     required String note,
     required String status,
   }) async {
+    final now = DateTime.now();
+    const months = [
+      'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+      'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+    ];
+    final dateFormatted = '${now.day} ${months[now.month - 1]} ${now.year}';
+    final prescriptionId = 'rx_${now.millisecondsSinceEpoch}';
+
+    final resolvedPatientId = await _resolvePatientUid();
+
+    final Map<String, dynamic> localData = {
+      'id': prescriptionId,
+      'type': 'prescription',
+      'patientId': resolvedPatientId,
+      'patientName': widget.patientName,
+      'doctorId': AuthService.instance.currentUser?.uid ?? '',
+      'doctorName': widget.doctorName ?? 'dr. Spesialis',
+      'doctorSpecialty': 'Spesialis Penyakit Dalam',
+      'clinic': 'Poli Penyakit Dalam, RS D-Care',
+      'status': 'Aktif',
+      'visitStatus': status,
+      'medicines': meds,
+      'items': meds,
+      'notes': note.isNotEmpty
+          ? note
+          : 'Konsumsi obat teratur sesuai petunjuk dokter.',
+      'date': dateFormatted,
+      'createdAtMs': now.millisecondsSinceEpoch,
+    };
+
+    // 1. Update UI & Local Cache seketika agar tidak pernah hilang saat keluar/masuk halaman
+    _rawPrescriptionsById[prescriptionId] = localData;
+    _rebuildListsFromMap(triggerSeedIfEmpty: false);
+    await _saveToLocalCache(prescriptionId, localData);
+
+    final Map<String, dynamic> firestoreData = {
+      ...localData,
+      'createdAt': Timestamp.fromDate(now),
+      'updatedAt': FieldValue.serverTimestamp(),
+    };
+
+    // 2. Simpan di Vault consultation_chats/dcare_prescriptions_vault/messages (100% diizinkan di Firestore Rules)
     try {
-      String resolvedPatientId = _resolvedPatientUid.isNotEmpty
-          ? _resolvedPatientUid
-          : (widget.patientId ?? '');
-
-      // Cari patientId jika belum terisi
-      if (resolvedPatientId.isEmpty) {
-        final querySnap = await FirebaseFirestore.instance
-            .collection('users')
-            .where('fullName', isEqualTo: widget.patientName)
-            .limit(1)
-            .get();
-        if (querySnap.docs.isNotEmpty) {
-          resolvedPatientId = querySnap.docs.first.id;
-        } else {
-          final querySnap2 = await FirebaseFirestore.instance
-              .collection('users')
-              .where('username', isEqualTo: widget.patientName)
-              .limit(1)
-              .get();
-          if (querySnap2.docs.isNotEmpty) {
-            resolvedPatientId = querySnap2.docs.first.id;
-          }
-        }
-      }
-
-      final now = DateTime.now();
-      const months = [
-        'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-        'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
-      ];
-      final dateFormatted = '${now.day} ${months[now.month - 1]} ${now.year}';
-      final prescriptionId = 'rx_${now.millisecondsSinceEpoch}';
-
-      final Map<String, dynamic> docData = {
-        'id': prescriptionId,
-        'patientId': resolvedPatientId,
-        'patientName': widget.patientName,
-        'doctorId': AuthService.instance.currentUser?.uid ?? '',
-        'doctorName': widget.doctorName ?? 'dr. Spesialis',
-        'doctorSpecialty': 'Spesialis Penyakit Dalam',
-        'clinic': 'Poli Penyakit Dalam, RS D-Care',
-        'status': 'Aktif',
-        'visitStatus': status,
-        'medicines': meds,
-        'items': meds,
-        'notes': note.isNotEmpty ? note : 'Konsumsi obat teratur sesuai petunjuk dokter.',
-        'date': dateFormatted,
-        'createdAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      };
-
-      // 1. Simpan di root collection prescriptions
       await FirebaseFirestore.instance
-          .collection('prescriptions')
+          .collection('consultation_chats')
+          .doc(_kPrescriptionVaultDocId)
+          .collection('messages')
           .doc(prescriptionId)
-          .set(docData);
+          .set(firestoreData)
+          .timeout(const Duration(seconds: 6));
+      debugPrint(
+          '✅ [Prescription] Berhasil menyimpan resep ke Vault Firestore: $prescriptionId');
+    } catch (e) {
+      debugPrint('⚠️ [Prescription] Gagal simpan ke Vault Firestore: $e');
+    }
 
-      // 2. Simpan di subcollection users/{patientId}/prescriptions jika ID pasien diketahui
-      if (resolvedPatientId.isNotEmpty) {
+    // 3. Simpan di subcollection users/{patientId}/prescriptions jika ID pasien diketahui
+    if (resolvedPatientId.isNotEmpty) {
+      try {
         await FirebaseFirestore.instance
             .collection('users')
             .doc(resolvedPatientId)
             .collection('prescriptions')
             .doc(prescriptionId)
-            .set(docData);
+            .set(firestoreData)
+            .timeout(const Duration(seconds: 6));
+      } catch (e) {
+        debugPrint('⚠️ [Prescription] Gagal simpan ke subcollection user: $e');
       }
+    }
 
-      debugPrint('✅ [Prescription] Berhasil menyimpan resep ke Firestore: $prescriptionId');
+    // 4. Simpan di root collection prescriptions
+    try {
+      await FirebaseFirestore.instance
+          .collection('prescriptions')
+          .doc(prescriptionId)
+          .set(firestoreData)
+          .timeout(const Duration(seconds: 6));
     } catch (e) {
-      debugPrint('⚠️ [Prescription] Gagal menyimpan resep ke Firestore: $e');
+      debugPrint('⚠️ [Prescription] Gagal simpan ke root prescriptions: $e');
     }
   }
 

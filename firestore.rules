@@ -84,6 +84,11 @@ service cloud.firestore {
       allow write: if isSignedIn();
     }
 
+    // 8. Prescriptions Collection (Resep Obat & Catatan Medis Dokter-Pasien)
+    match /prescriptions/{prescriptionId} {
+      allow read, write: if isSignedIn();
+    }
+
     // Default fallback deny
     match /{document=**} {
       allow read, write: if false;

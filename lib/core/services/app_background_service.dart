@@ -1,7 +1,8 @@
 import 'dart:async';
+import 'dart:ui';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -104,10 +105,11 @@ class AppBackgroundService {
 /// Fungsi latar belakang yang dieksekusi di Isolate terpisah oleh Android OS
 @pragma('vm:entry-point')
 void onStart(ServiceInstance service) async {
+  WidgetsFlutterBinding.ensureInitialized();
+  DartPluginRegistrant.ensureInitialized();
+
   try {
-    if (Firebase.apps.isEmpty) {
-      await FirebaseConfig.initialize();
-    }
+    await FirebaseConfig.initialize();
   } catch (_) {}
 
   final notificationService = NotificationService();
