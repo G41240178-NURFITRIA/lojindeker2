@@ -550,11 +550,11 @@ class _RiwayatRisikoScreenState extends State<RiwayatRisikoScreen> {
                 const SizedBox(height: 14),
                 const Divider(height: 1, color: Color(0xFFF0DEDE)),
                 const SizedBox(height: 14),
-                _buildDetailRow('Kadar Gula Darah', record.glucoseLevel.replaceFirst('Kadar Gula: ', '')),
+                _buildDetailRow('Kolesterol', record.glucoseLevel.replaceFirst('Kolesterol: ', '').replaceFirst('Kadar Gula: ', '')),
                 _buildDetailRow('Skor Penilaian Risiko', record.scoreDescription),
                 _buildDetailRow('Indeks Massa Tubuh (BMI)', record.bmi),
                 _buildDetailRow('Tekanan Darah', record.bloodPressure),
-                _buildDetailRow('Riwayat Diabetes Keluarga', record.familyHistory),
+                _buildDetailRow('Riwayat Komorbid', record.familyHistory),
                 _buildDetailRow('Aktivitas Fisik', record.physicalActivity),
                 const SizedBox(height: 14),
                 Container(

@@ -1,4 +1,4 @@
-﻿import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import '../../features/patient/models/medication_reminder_model.dart';
 import '../../features/patient/models/risk_assessment_model.dart';
@@ -351,10 +351,15 @@ class PatientActivityService {
     required String imtCategory,
     required int age,
     required String gender,
-    required bool familyHistory,
+    bool familyHistory = false,
     required bool smokingHistory,
     required bool hypertensionHistory,
-    required bool cardiovascularHistory,
+    bool cardiovascularHistory = false,
+    bool highCholesterol = false,
+    bool strokeHistory = false,
+    bool heartDiseaseHistory = false,
+    bool physicalActivity = true,
+    bool heavyAlcohol = false,
   }) async {
     final now = DateTime.now();
     final dateStr = formatIndonesianDate(now);
@@ -364,10 +369,20 @@ class PatientActivityService {
     if (status.toLowerCase() == 'rendah') {
       recommendation = 'Pertahankan gaya hidup sehat Anda. Lanjutkan olahraga rutin dan pola makan seimbang.';
     } else if (status.toLowerCase() == 'sedang') {
-      recommendation = 'Perhatikan asupan gula dan karbohidrat olahan. Tingkatkan aktivitas fisik dan pantau gula darah berkala.';
+      recommendation = 'Perhatikan asupan gula, tekanan darah, dan kolesterol. Tingkatkan aktivitas fisik dan pantau gula darah berkala.';
     } else {
-      recommendation = 'Terdapat indikator risiko signifikan. Sangat disarankan berkonsultasi dengan dokter untuk cek gula darah.';
+      recommendation = 'Terdapat indikator risiko signifikan. Sangat disarankan berkonsultasi dengan dokter untuk cek gula darah (GDP / HbA1c).';
     }
+
+    final komorbidList = <String>[
+      if (highCholesterol) 'Kolesterol Tinggi',
+      if (strokeHistory) 'Stroke',
+      if (heartDiseaseHistory || cardiovascularHistory) 'Penyakit Jantung',
+      if (heavyAlcohol) 'Alkohol Berat',
+    ];
+    final komorbidSummary = komorbidList.isNotEmpty
+        ? komorbidList.join(', ')
+        : (familyHistory ? 'Ada' : 'Tidak Ada');
 
     final newRecord = PatientRiskRecord(
       id: 'RSK-${now.millisecondsSinceEpoch}',
@@ -375,13 +390,13 @@ class PatientActivityService {
       time: timeStr,
       status: status,
       score: score,
-      glucoseLevel: 'Kadar Gula: Terkontrol',
-      scoreDescription: 'Skor Risiko: $score% â€¢ Kategori $status',
+      glucoseLevel: 'Kolesterol: ${highCholesterol ? "Tinggi" : "Normal"}',
+      scoreDescription: 'Skor Risiko: $score% • Kategori $status',
       recommendation: recommendation,
-      bmi: '${imt.toStringAsFixed(1)} kg/mÂ² ($imtCategory)',
+      bmi: '${imt.toStringAsFixed(1)} kg/m² ($imtCategory)',
       bloodPressure: hypertensionHistory ? 'Tinggi' : 'Normal',
-      familyHistory: familyHistory ? 'Ada' : 'Tidak Ada',
-      physicalActivity: 'Terkoreksi AI',
+      familyHistory: komorbidSummary,
+      physicalActivity: physicalActivity ? 'Aktif' : 'Kurang Aktif',
       weight: weight,
       height: height,
       imt: imt,
@@ -407,14 +422,16 @@ class PatientActivityService {
         time: timeStr,
         score: score,
         level: newLevel,
-        factorsUsed: ['Usia', 'IMT', 'Riwayat Keluarga'],
+        factorsUsed: ['BMI', 'Usia', 'Hipertensi', 'Kolesterol'],
         age: '$age tahun',
-        diet: 'Normal',
-        physicalActivity: 'Aktif',
-        familyHistory: familyHistory ? 'Ada' : 'Tidak Ada',
+        diet: 'Tercatat',
+        physicalActivity: physicalActivity ? 'Aktif' : 'Kurang Aktif',
+        familyHistory: komorbidSummary,
         dominantFactors: [
-          RiskDominantFactor(name: 'IMT', isHighlighted: imt >= 23),
+          RiskDominantFactor(name: 'BMI ($imtCategory)', isHighlighted: imt >= 25),
           RiskDominantFactor(name: 'Usia', isHighlighted: age >= 45),
+          if (hypertensionHistory) const RiskDominantFactor(name: 'Hipertensi', isHighlighted: true),
+          if (highCholesterol) const RiskDominantFactor(name: 'Kolesterol Tinggi', isHighlighted: true),
         ],
       ),
     );

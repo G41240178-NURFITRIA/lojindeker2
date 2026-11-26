@@ -1,5 +1,3 @@
-import 'patient_dashboard_screen.dart';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -18,17 +16,19 @@ class RiskDetailScreen extends StatefulWidget {
   final String imtCategory;
   final int age;
   final String gender;
-  final bool familyHistory;
-  final bool smokingHistory;
   final bool hypertensionHistory;
-  final bool cardiovascularHistory;
-  final bool vegetableConsumption;
-  final bool fruitConsumption;
+  final bool highCholesterol;
+  final bool smokingHistory;
+  final bool strokeHistory;
+  final bool heartDiseaseHistory;
   final bool physicalActivity;
+  final bool fruitConsumption;
+  final bool vegetableConsumption;
+  final bool heavyAlcohol;
   final HasilPrediksi? hasilPrediksiNb;
   final RiskAssessmentModel? assessment;
 
-  /// Hasil prediksi dari Flask API / Naive Bayes
+  /// Hasil prediksi dari Naive Bayes
   final String? hasilPrediksiApi;
 
   const RiskDetailScreen({
@@ -38,14 +38,16 @@ class RiskDetailScreen extends StatefulWidget {
     this.imt = 22.5,
     this.imtCategory = 'Normal',
     this.age = 45,
-    this.gender = 'Laki-Laki',
-    this.familyHistory = false,
-    this.smokingHistory = false,
+    this.gender = 'Laki-laki',
     this.hypertensionHistory = false,
-    this.cardiovascularHistory = false,
-    this.vegetableConsumption = true,
-    this.fruitConsumption = true,
+    this.highCholesterol = false,
+    this.smokingHistory = false,
+    this.strokeHistory = false,
+    this.heartDiseaseHistory = false,
     this.physicalActivity = true,
+    this.fruitConsumption = true,
+    this.vegetableConsumption = true,
+    this.heavyAlcohol = false,
     this.hasilPrediksiNb,
     this.assessment,
     this.hasilPrediksiApi,
@@ -65,8 +67,15 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final score = calculatedScore;
         final String status;
-        if (widget.hasilPrediksiNb != null) {
-          status = widget.hasilPrediksiNb!.berisiko ? 'Tinggi' : 'Rendah';
+        final nb = widget.hasilPrediksiNb;
+        if (nb != null) {
+          if (nb.isDiabetes) {
+            status = 'Tinggi';
+          } else if (nb.isPrediabetes || nb.probabilitasRisikoTotal >= 0.30) {
+            status = 'Sedang';
+          } else {
+            status = 'Rendah';
+          }
         } else if (score < 30) {
           status = 'Rendah';
         } else if (score <= 60) {
@@ -83,10 +92,13 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
           imtCategory: widget.imtCategory,
           age: widget.age,
           gender: widget.gender,
-          familyHistory: widget.familyHistory,
-          smokingHistory: widget.smokingHistory,
           hypertensionHistory: widget.hypertensionHistory,
-          cardiovascularHistory: widget.cardiovascularHistory,
+          highCholesterol: widget.highCholesterol,
+          smokingHistory: widget.smokingHistory,
+          strokeHistory: widget.strokeHistory,
+          heartDiseaseHistory: widget.heartDiseaseHistory,
+          physicalActivity: widget.physicalActivity,
+          heavyAlcohol: widget.heavyAlcohol,
         );
       });
     }
@@ -100,42 +112,33 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
   /// Hitung total skor risiko diabetes (rentang 0 - 100)
   int get calculatedScore {
     if (widget.hasilPrediksiNb != null) {
-      return (widget.hasilPrediksiNb!.probabilitasDiabetes * 100).round().clamp(0, 100);
+      return (widget.hasilPrediksiNb!.probabilitasDiabetes * 100)
+          .round()
+          .clamp(0, 100);
     }
     if (widget.assessment != null) {
       return widget.assessment!.score;
     }
 
     int score = 0;
-
-    // 1. Riwayat Keluarga (max 20)
-    if (widget.familyHistory) score += 20;
-
-    // 2. IMT (max 25)
-    if (widget.imt >= 25.0) {
+    if (widget.imt >= 30.0) {
       score += 25;
-    } else if (widget.imt >= 23.0) {
+    } else if (widget.imt >= 25.0) {
       score += 12;
     }
-
-    // 3. Riwayat Hipertensi (max 15)
-    if (widget.hypertensionHistory) score += 15;
-
-    // 4. Riwayat Kardiovaskuler (max 10)
-    if (widget.cardiovascularHistory) score += 10;
-
-    // 5. Merokok (max 10)
-    if (widget.smokingHistory) score += 10;
-
-    // 6. Usia (max 20)
+    if (widget.hypertensionHistory) score += 18;
+    if (widget.highCholesterol) score += 15;
+    if (widget.heartDiseaseHistory) score += 15;
+    if (widget.strokeHistory) score += 12;
+    if (widget.smokingHistory) score += 8;
+    if (widget.heavyAlcohol) score += 5;
     if (widget.age >= 65) {
-      score += 20;
-    } else if (widget.age >= 55) {
-      score += 16;
-    } else if (widget.age >= 45) {
-      score += 10;
+      score += 18;
+    } else if (widget.age >= 50) {
+      score += 12;
+    } else if (widget.age >= 40) {
+      score += 6;
     }
-
     return score.clamp(0, 100);
   }
 
@@ -144,7 +147,7 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
     final score = calculatedScore;
     final nb = widget.hasilPrediksiNb;
 
-    // Konfigurasi alert box berdasarkan level risiko / Naive Bayes
+    // Konfigurasi alert box berdasarkan 3 kelas Naive Bayes (Tidak diabetes, Prediabetes, Diabetes)
     final String riskTitle;
     final String riskDescription;
     final Color notifBgColor;
@@ -153,19 +156,32 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
     final Color notifTextColor;
 
     if (nb != null) {
-      final persenStr = (nb.probabilitasDiabetes * 100).toStringAsFixed(1);
-      if (nb.berisiko) {
-        riskTitle = 'Risiko Tinggi ($persenStr%) : ';
+      final dmPersen = (nb.probabilitasDiabetes * 100).toStringAsFixed(1);
+      final prePersen = (nb.probabilitasPrediabetes * 100).toStringAsFixed(1);
+      final tidakPersen = (nb.probabilitasTidakDiabetes * 100).toStringAsFixed(1);
+
+      if (nb.isDiabetes) {
+        riskTitle = 'Risiko Tinggi — Diabetes ($dmPersen%) : ';
         riskDescription =
-            'Hasil prediksi menunjukkan indikasi risiko Diabetes. Sangat disarankan berkonsultasi dengan dokter untuk pemeriksaan lebih lanjut.';
+            'Hasil skrining menunjukkan indikasi kuat Diabetes. Sangat disarankan berkonsultasi dengan dokter untuk pemeriksaan gula darah (GDP / HbA1c).';
         notifBgColor = const Color(0xFFFFEBEE);
         notifBorderColor = const Color(0xFFFFCDD2);
         notifIconColor = const Color(0xFFC62828);
         notifTextColor = const Color(0xFFB71C1C);
-      } else {
-        riskTitle = 'Risiko Rendah ($persenStr%) : ';
+      } else if (nb.isPrediabetes || nb.probabilitasRisikoTotal >= 0.30) {
+        riskTitle = nb.isPrediabetes
+            ? 'Risiko Sedang — Prediabetes ($prePersen%) : '
+            : 'Perlu Waspada — Risiko Gabungan ${(nb.probabilitasRisikoTotal * 100).toStringAsFixed(1)}% : ';
         riskDescription =
-            'Hasil prediksi menunjukkan Non Diabetes. Pertahankan gaya hidup sehat, olahraga rutin, dan pola makan seimbang.';
+            'Terdapat faktor risiko yang perlu diperhatikan. Perbaiki pola makan, kontrol tekanan darah & kolesterol, serta rutin berolahraga.';
+        notifBgColor = const Color(0xFFFFF3E0);
+        notifBorderColor = const Color(0xFFFFE0B2);
+        notifIconColor = const Color(0xFFE65100);
+        notifTextColor = const Color(0xFFBF360C);
+      } else {
+        riskTitle = 'Risiko Rendah — Tidak Diabetes ($tidakPersen%) : ';
+        riskDescription =
+            'Hasil skrining menunjukkan tidak terindikasi diabetes. Pertahankan pola makan sehat, rutin makan buah & sayur, serta aktif bergerak.';
         notifBgColor = const Color(0xFFF1F8E9);
         notifBorderColor = const Color(0xFFC8E6C9);
         notifIconColor = const Color(0xFF2E7D32);
@@ -292,17 +308,44 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Badge Hasil Prediksi Naive Bayes
+          // Badge Hasil Prediksi Naive Bayes (3 Kelas)
           if (nb != null || hasilPrediksiApi != null) ...[
             Builder(
               builder: (context) {
-                final bool berisiko = nb != null
-                    ? nb.berisiko
-                    : !(hasilPrediksiApi ?? '').toLowerCase().contains('rendah') &&
-                      !(hasilPrediksiApi ?? '').toLowerCase().contains('tidak');
-                final String labelTampil = berisiko
-                    ? 'Prediksi: Berisiko Diabetes'
-                    : 'Prediksi: Non Diabetes';
+                final bool isDm = nb != null
+                    ? nb.isDiabetes
+                    : (hasilPrediksiApi ?? '').toLowerCase() == 'diabetes';
+                final bool isPre = nb != null
+                    ? (nb.isPrediabetes ||
+                        (!isDm && nb.probabilitasRisikoTotal >= 0.30))
+                    : (hasilPrediksiApi ?? '')
+                        .toLowerCase()
+                        .contains('prediabetes');
+
+                final String labelTampil = nb != null
+                    ? 'Prediksi: ${nb.kelas}'
+                    : 'Prediksi: ${hasilPrediksiApi ?? "Tidak diabetes"}';
+
+                final Color bgColor = isDm
+                    ? const Color(0xFFFFEBEE)
+                    : (isPre
+                        ? const Color(0xFFFFF3E0)
+                        : const Color(0xFFE8F5E9));
+                final Color borderColor = isDm
+                    ? const Color(0xFFEF9A9A)
+                    : (isPre
+                        ? const Color(0xFFFFCC80)
+                        : const Color(0xFFA5D6A7));
+                final Color fgColor = isDm
+                    ? const Color(0xFFC62828)
+                    : (isPre
+                        ? const Color(0xFFE65100)
+                        : const Color(0xFF2E7D32));
+                final IconData iconData = isDm
+                    ? Icons.warning_amber_rounded
+                    : (isPre
+                        ? Icons.info_outline_rounded
+                        : Icons.check_circle_outline);
 
                 return Container(
                   padding: const EdgeInsets.symmetric(
@@ -310,28 +353,14 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
                     vertical: 7,
                   ),
                   decoration: BoxDecoration(
-                    color: berisiko
-                        ? const Color(0xFFFFEBEE)
-                        : const Color(0xFFE8F5E9),
+                    color: bgColor,
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: berisiko
-                          ? const Color(0xFFEF9A9A)
-                          : const Color(0xFFA5D6A7),
-                    ),
+                    border: Border.all(color: borderColor),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(
-                        berisiko
-                            ? Icons.warning_amber_rounded
-                            : Icons.check_circle_outline,
-                        size: 16,
-                        color: berisiko
-                            ? const Color(0xFFC62828)
-                            : const Color(0xFF2E7D32),
-                      ),
+                      Icon(iconData, size: 16, color: fgColor),
                       const SizedBox(width: 6),
                       Flexible(
                         child: Text(
@@ -339,9 +368,7 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
                           style: GoogleFonts.poppins(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w600,
-                            color: berisiko
-                                ? const Color(0xFFC62828)
-                                : const Color(0xFF2E7D32),
+                            color: fgColor,
                           ),
                         ),
                       ),
@@ -353,7 +380,7 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
             const SizedBox(height: 12),
           ],
           Text(
-            nb != null ? 'Probabilitas Risiko Diabetes' : 'Skor Risiko Saat Ini',
+            nb != null ? 'Probabilitas Diabetes' : 'Skor Risiko Saat Ini',
             style: GoogleFonts.poppins(
               fontSize: 13.5,
               fontWeight: FontWeight.w500,
@@ -373,6 +400,39 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
               letterSpacing: 0.2,
             ),
           ),
+          if (nb != null) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: _buildProbChip(
+                    label: 'Tidak Diabetes',
+                    percent: nb.probabilitasTidakDiabetes * 100,
+                    color: const Color(0xFF2E7D32),
+                    bgColor: const Color(0xFFE8F5E9),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _buildProbChip(
+                    label: 'Prediabetes',
+                    percent: nb.probabilitasPrediabetes * 100,
+                    color: const Color(0xFFE65100),
+                    bgColor: const Color(0xFFFFF3E0),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _buildProbChip(
+                    label: 'Diabetes',
+                    percent: nb.probabilitasDiabetes * 100,
+                    color: const Color(0xFFC62828),
+                    bgColor: const Color(0xFFFFEBEE),
+                  ),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 16),
 
           // Horizontal gradient bar dengan pointer dot
@@ -557,8 +617,55 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
     );
   }
 
-  /// Card Putih 2: "Prediksi Kontribusi Faktor" sesuai 10 variabel dataset
+  Widget _buildProbChip({
+    required String label,
+    required double percent,
+    required Color color,
+    required Color bgColor,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.poppins(
+              fontSize: 9.5,
+              fontWeight: FontWeight.w600,
+              color: color,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            '${percent.toStringAsFixed(1)}%',
+            style: GoogleFonts.poppins(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Card Putih 2: "Prediksi Kontribusi Faktor" sesuai 12 variabel dataset baru
   Widget _buildFactorsCard() {
+    final Color bmiDotColor;
+    if (widget.imt >= 18.5 && widget.imt < 25.0) {
+      bmiDotColor = const Color(0xFF2E7D32); // Normal
+    } else if (widget.imt < 18.5 || widget.imt < 30.0) {
+      bmiDotColor = const Color(0xFFFFA000); // Kurus / Overweight
+    } else {
+      bmiDotColor = const Color(0xFFE53935); // Obesitas I / II / III
+    }
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(18),
@@ -578,7 +685,7 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Prediksi Kontribusi Faktor',
+            'Prediksi Kontribusi Faktor (12 Indikator)',
             style: GoogleFonts.poppins(
               fontSize: 14,
               fontWeight: FontWeight.w700,
@@ -587,95 +694,109 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
           ),
           const SizedBox(height: 16),
 
-          // 1. Indeks Massa Tubuh (IMT)
+          // 1. Indeks Massa Tubuh (BMI)
           _buildFactorRow(
-            title: 'Indeks Massa Tubuh (${widget.imtCategory})',
-            dotColor: widget.imt < 23.0
-                ? const Color(0xFF2E7D32)
-                : (widget.imt < 25.0
-                      ? const Color(0xFFFFA000)
-                      : const Color(0xFFE53935)),
+            title: 'BMI / IMT (${widget.imt.toStringAsFixed(1)} • ${widget.imtCategory})',
+            dotColor: bmiDotColor,
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 13),
 
           // 2. Usia
           _buildFactorRow(
             title: 'Usia (${widget.age} Tahun)',
-            dotColor: widget.age < 35
+            dotColor: widget.age < 40
                 ? const Color(0xFF2E7D32)
-                : (widget.age < 50
+                : (widget.age < 55
                       ? const Color(0xFFFFA000)
                       : const Color(0xFFE53935)),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 13),
 
           // 3. Jenis Kelamin
           _buildFactorRow(
             title: 'Jenis Kelamin (${widget.gender})',
             dotColor: const Color(0xFF2E7D32),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 13),
 
-          // 4. Riwayat Keluarga DM
+          // 4. Tekanan Darah Tinggi
           _buildFactorRow(
-            title: 'Riwayat Keluarga DM',
-            dotColor: widget.familyHistory
+            title: 'Tekanan Darah Tinggi',
+            dotColor: widget.hypertensionHistory
                 ? const Color(0xFFE53935)
                 : const Color(0xFF2E7D32),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 13),
 
-          // 5. Riwayat Merokok
+          // 5. Kolesterol Tinggi
+          _buildFactorRow(
+            title: 'Kolesterol Tinggi',
+            dotColor: widget.highCholesterol
+                ? const Color(0xFFE53935)
+                : const Color(0xFF2E7D32),
+          ),
+          const SizedBox(height: 13),
+
+          // 6. Riwayat Merokok
           _buildFactorRow(
             title: 'Riwayat Merokok',
             dotColor: widget.smokingHistory
                 ? const Color(0xFFE53935)
                 : const Color(0xFF2E7D32),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 13),
 
-          // 6. Riwayat Hipertensi
+          // 7. Riwayat Stroke
           _buildFactorRow(
-            title: 'Riwayat Hipertensi',
-            dotColor: widget.hypertensionHistory
+            title: 'Riwayat Stroke',
+            dotColor: widget.strokeHistory
                 ? const Color(0xFFE53935)
                 : const Color(0xFF2E7D32),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 13),
 
-          // 7. Riwayat Kardiovaskuler
+          // 8. Penyakit Jantung
           _buildFactorRow(
-            title: 'Riwayat Kardiovaskuler',
-            dotColor: widget.cardiovascularHistory
+            title: 'Penyakit Jantung',
+            dotColor: widget.heartDiseaseHistory
                 ? const Color(0xFFE53935)
                 : const Color(0xFF2E7D32),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 13),
 
-          // 8. Konsumsi Sayuran
-          _buildFactorRow(
-            title: 'Konsumsi Sayuran',
-            dotColor: widget.vegetableConsumption
-                ? const Color(0xFF2E7D32)
-                : const Color(0xFFE53935),
-          ),
-          const SizedBox(height: 14),
-
-          // 9. Konsumsi Buah-buahan
-          _buildFactorRow(
-            title: 'Konsumsi Buah-buahan',
-            dotColor: widget.fruitConsumption
-                ? const Color(0xFF2E7D32)
-                : const Color(0xFFE53935),
-          ),
-          const SizedBox(height: 14),
-
-          // 10. Aktivitas Fisik
+          // 9. Aktivitas Fisik
           _buildFactorRow(
             title: 'Aktivitas Fisik',
             dotColor: widget.physicalActivity
                 ? const Color(0xFF2E7D32)
                 : const Color(0xFFE53935),
+          ),
+          const SizedBox(height: 13),
+
+          // 10. Konsumsi Buah
+          _buildFactorRow(
+            title: 'Konsumsi Buah',
+            dotColor: widget.fruitConsumption
+                ? const Color(0xFF2E7D32)
+                : const Color(0xFFE53935),
+          ),
+          const SizedBox(height: 13),
+
+          // 11. Konsumsi Sayur
+          _buildFactorRow(
+            title: 'Konsumsi Sayur',
+            dotColor: widget.vegetableConsumption
+                ? const Color(0xFF2E7D32)
+                : const Color(0xFFE53935),
+          ),
+          const SizedBox(height: 13),
+
+          // 12. Konsumsi Alkohol Berat
+          _buildFactorRow(
+            title: 'Konsumsi Alkohol Berat',
+            dotColor: widget.heavyAlcohol
+                ? const Color(0xFFE53935)
+                : const Color(0xFF2E7D32),
           ),
         ],
       ),

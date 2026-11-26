@@ -1,5 +1,6 @@
-/// IMT = BB / (TB dalam meter)^2, lalu diubah ke kategori yang ada di dataset.
-/// Batas harus sama dengan di notebook Colab (standar Asia-Pasifik).
+/// IMT = BB / (TB dalam meter)^2, lalu diubah ke kategori BMI WHO sesuai dataset baru.
+/// Batas bawah sesuai JSON model: [0, 18.5, 25, 30, 35, 40]
+/// Label: ["Kurus", "Normal", "Overweight", "Obesitas I", "Obesitas II", "Obesitas III"]
 class HasilImt {
   final double nilai;
   final String kategori;
@@ -13,14 +14,18 @@ HasilImt hitungImt(double bbKg, double tbCm) {
   final m = tbCm / 100;
   final imt = bbKg / (m * m);
   String kat;
-  if (imt < 23) {
+  if (imt < 18.5) {
+    kat = 'Kurus';
+  } else if (imt < 25.0) {
     kat = 'Normal';
-  } else if (imt < 25) {
-    kat = 'Beresiko';
-  } else if (imt < 30) {
-    kat = 'Obes 1';
+  } else if (imt < 30.0) {
+    kat = 'Overweight';
+  } else if (imt < 35.0) {
+    kat = 'Obesitas I';
+  } else if (imt < 40.0) {
+    kat = 'Obesitas II';
   } else {
-    kat = 'Obes 2';
+    kat = 'Obesitas III';
   }
   return HasilImt(double.parse(imt.toStringAsFixed(1)), kat);
 }
@@ -36,9 +41,8 @@ int hitungUsia(DateTime lahir, [DateTime? hariIni]) {
   return umur;
 }
 
-/// Pilihan Ya/Tidak di form -> label dataset.
-String yaTidak(bool ya) => ya ? 'Iya' : 'Tidak';
+/// Pilihan Ya/Tidak di form -> label dataset baru ('Tidak' = 0, 'Ya' = 1).
+String yaTidak(bool ya) => ya ? 'Ya' : 'Tidak';
 
-/// Pilihan jenis kelamin di form -> label dataset.
-/// PENTING: di dataset penulisannya 'Laki - Laki' (dengan spasi).
-String labelJk(bool lakiLaki) => lakiLaki ? 'Laki - Laki' : 'Perempuan';
+/// Pilihan jenis kelamin di form -> label dataset baru ('Perempuan' = 0, 'Laki-laki' = 1).
+String labelJk(bool lakiLaki) => lakiLaki ? 'Laki-laki' : 'Perempuan';

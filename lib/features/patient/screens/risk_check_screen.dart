@@ -19,18 +19,20 @@ class _RiskCheckScreenState extends State<RiskCheckScreen> {
   final TextEditingController _ageController = TextEditingController();
   DateTime? _selectedBirthDate;
 
-  // Selected states
+  // Selected states (12 Fitur Dataset Baru)
   double? _calculatedImt;
   String? _imtCategory;
 
-  bool? _familyHistory; // true = Ya, false = Tidak
-  String? _gender; // 'Laki-Laki' or 'Perempuan'
-  bool? _smokingHistory; // true = Ya, false = Tidak
-  bool? _hypertensionHistory; // true = Ya, false = Tidak
-  bool? _cardiovascularHistory; // true = Ya, false = Tidak
-  bool? _physicalActivity; // true = Ya, false = Tidak
-  bool? _fruitConsumption; // true = Ya, false = Tidak
-  bool? _vegetableConsumption; // true = Ya, false = Tidak
+  String? _gender; // 'Laki-laki' or 'Perempuan'
+  bool? _hypertensionHistory; // Tekanan_Darah_Tinggi
+  bool? _highCholesterol; // Kolesterol_Tinggi
+  bool? _smokingHistory; // Perokok
+  bool? _strokeHistory; // Stroke
+  bool? _heartDiseaseHistory; // Penyakit_Jantung
+  bool? _physicalActivity; // Aktivitas_Fisik
+  bool? _fruitConsumption; // Konsumsi_Buah
+  bool? _vegetableConsumption; // Konsumsi_Sayur
+  bool? _heavyAlcohol; // Alkohol_Berat
 
   bool _isLoading = false; // Loading saat prediksi
   NaiveBayesModel? _nbModel; // Model Naive Bayes lokal
@@ -629,14 +631,16 @@ class _RiskCheckScreenState extends State<RiskCheckScreen> {
       _selectedBirthDate = null;
       _calculatedImt = null;
       _imtCategory = null;
-      _familyHistory = null;
       _gender = null;
-      _smokingHistory = null;
       _hypertensionHistory = null;
-      _cardiovascularHistory = null;
+      _highCholesterol = null;
+      _smokingHistory = null;
+      _strokeHistory = null;
+      _heartDiseaseHistory = null;
       _physicalActivity = null;
       _fruitConsumption = null;
       _vegetableConsumption = null;
+      _heavyAlcohol = null;
     });
 
     ScaffoldMessenger.of(context).showSnackBar(
@@ -672,22 +676,24 @@ class _RiskCheckScreenState extends State<RiskCheckScreen> {
         double.tryParse(_heightController.text.trim().replaceAll(',', '.')) ??
             170.0;
 
-    // Validasi semua field terisi
+    // Validasi semua 12 field terisi
     if (_calculatedImt == null ||
         _selectedBirthDate == null ||
         age == null ||
-        _familyHistory == null ||
         _gender == null ||
-        _smokingHistory == null ||
         _hypertensionHistory == null ||
-        _cardiovascularHistory == null ||
+        _highCholesterol == null ||
+        _smokingHistory == null ||
+        _strokeHistory == null ||
+        _heartDiseaseHistory == null ||
         _physicalActivity == null ||
         _fruitConsumption == null ||
-        _vegetableConsumption == null) {
+        _vegetableConsumption == null ||
+        _heavyAlcohol == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Silakan lengkapi semua pertanyaan sebelum menghitung skor risiko',
+            'Silakan lengkapi semua 12 pertanyaan sebelum menghitung skor risiko',
             style: GoogleFonts.poppins(fontSize: 12.5, color: Colors.white),
           ),
           backgroundColor: _primaryPink,
@@ -716,47 +722,51 @@ class _RiskCheckScreenState extends State<RiskCheckScreen> {
     setState(() => _isLoading = true);
 
     try {
-      // Hitung kategori IMT sesuai risk_helpers.dart
+      // Hitung kategori BMI (WHO) sesuai risk_helpers.dart
       final hasilImt = hitungImt(weight, height);
 
-      // Bangun input untuk model NB
+      // Bangun 12 input sesuai urutan_fitur di model_nb_dcare.json (model_naive_bayes.pkl)
       final input = <String, String>{
-        'JK': labelJk(_gender == 'Laki-Laki'),
-        'Usia': _nbModel!.kelompokUsia(age),
-        'IMT': hasilImt.kategori,
-        'Hipertensi': yaTidak(_hypertensionHistory!),
-        'Riwayat Kardiovaskuler': yaTidak(_cardiovascularHistory!),
-        'Riwayat Merokok': yaTidak(_smokingHistory!),
-        'Riwayat Keluarga': yaTidak(_familyHistory!),
-        'Aktivitas Fisik': yaTidak(_physicalActivity!),
-        'Konsumsi Buah': yaTidak(_fruitConsumption!),
-        'Konsumsi Sayur': yaTidak(_vegetableConsumption!),
+        'Tekanan_Darah_Tinggi': yaTidak(_hypertensionHistory!),
+        'Kolesterol_Tinggi': yaTidak(_highCholesterol!),
+        'Perokok': yaTidak(_smokingHistory!),
+        'Stroke': yaTidak(_strokeHistory!),
+        'Penyakit_Jantung': yaTidak(_heartDiseaseHistory!),
+        'Aktivitas_Fisik': yaTidak(_physicalActivity!),
+        'Konsumsi_Buah': yaTidak(_fruitConsumption!),
+        'Konsumsi_Sayur': yaTidak(_vegetableConsumption!),
+        'Alkohol_Berat': yaTidak(_heavyAlcohol!),
+        'Jenis_Kelamin': labelJk(_gender == 'Laki-laki'),
+        'Kelompok_Usia': _nbModel!.kelompokUsia(age),
+        'BMI_Kategori': hasilImt.kategori,
       };
 
       final hasil = _nbModel!.prediksi(input);
 
       if (!mounted) return;
 
-      // Navigasi ke halaman detail dengan membawa hasil prediksi Naive Bayes
+      // Navigasi ke halaman detail dengan membawa hasil prediksi Naive Bayes (3 kelas)
       Navigator.push(
         context,
         MaterialPageRoute(
           builder: (_) => RiskDetailScreen(
             weight: weight,
             height: height,
-            imt: _calculatedImt!,
+            imt: hasilImt.nilai,
             imtCategory: hasilImt.kategori,
             age: age,
-            gender: _gender ?? 'Laki-Laki',
-            familyHistory: _familyHistory!,
-            smokingHistory: _smokingHistory!,
+            gender: _gender ?? 'Laki-laki',
             hypertensionHistory: _hypertensionHistory!,
-            cardiovascularHistory: _cardiovascularHistory!,
-            vegetableConsumption: _vegetableConsumption!,
-            fruitConsumption: _fruitConsumption!,
+            highCholesterol: _highCholesterol!,
+            smokingHistory: _smokingHistory!,
+            strokeHistory: _strokeHistory!,
+            heartDiseaseHistory: _heartDiseaseHistory!,
             physicalActivity: _physicalActivity!,
+            fruitConsumption: _fruitConsumption!,
+            vegetableConsumption: _vegetableConsumption!,
+            heavyAlcohol: _heavyAlcohol!,
             hasilPrediksiNb: hasil,
-            hasilPrediksiApi: hasil.berisiko ? 'Risiko Tinggi' : 'Risiko Rendah',
+            hasilPrediksiApi: hasil.kelas,
           ),
         ),
       );
@@ -832,7 +842,7 @@ class _RiskCheckScreenState extends State<RiskCheckScreen> {
               _buildAgePickerField(),
               const SizedBox(height: 22),
 
-              // 3. Jenis Kelamin (Laki-Laki / Perempuan tanpa icon, persis Image 1)
+              // 3. Jenis Kelamin
               _buildQuestionTitle(
                 '3. Jenis Kelamin',
                 subtitle: 'Pilih jenis kelamin biologis Anda',
@@ -841,37 +851,11 @@ class _RiskCheckScreenState extends State<RiskCheckScreen> {
               _buildGenderToggle(),
               const SizedBox(height: 22),
 
-              // 4. Riwayat Keluarga DM
+              // 4. Tekanan Darah Tinggi (Hipertensi)
               _buildQuestionTitle(
-                '4. Riwayat Keluarga DM',
+                '4. Tekanan Darah Tinggi (Hipertensi)',
                 subtitle:
-                    'Memiliki anggota keluarga kandung (orang tua / saudara) dengan riwayat diabetes',
-              ),
-              const SizedBox(height: 10),
-              _buildRadioToggle(
-                currentValue: _familyHistory,
-                onChanged: (val) => setState(() => _familyHistory = val),
-              ),
-              const SizedBox(height: 22),
-
-              // 5. Riwayat Merokok
-              _buildQuestionTitle(
-                '5. Riwayat Merokok',
-                subtitle:
-                    'Merupakan perokok aktif atau memiliki riwayat kebiasaan merokok',
-              ),
-              const SizedBox(height: 10),
-              _buildRadioToggle(
-                currentValue: _smokingHistory,
-                onChanged: (val) => setState(() => _smokingHistory = val),
-              ),
-              const SizedBox(height: 22),
-
-              // 6. Riwayat Hipertensi
-              _buildQuestionTitle(
-                '6. Riwayat Hipertensi',
-                subtitle:
-                    'Pernah didiagnosis memiliki tekanan darah tinggi (hipertensi) atau rutin mengonsumsi obat antihipertensi',
+                    'Pernah didiagnosis memiliki tekanan darah tinggi oleh dokter atau tenaga kesehatan',
               ),
               const SizedBox(height: 10),
               _buildRadioToggle(
@@ -880,37 +864,76 @@ class _RiskCheckScreenState extends State<RiskCheckScreen> {
               ),
               const SizedBox(height: 22),
 
-              // 7. Riwayat Kardiovaskuler
+              // 5. Kolesterol Tinggi
               _buildQuestionTitle(
-                '7. Riwayat Kardiovaskuler',
+                '5. Kolesterol Tinggi',
                 subtitle:
-                    'Memiliki riwayat penyakit jantung atau gangguan pembuluh darah (seperti penyakit jantung koroner atau stroke)',
+                    'Pernah diberitahu dokter atau tenaga kesehatan bahwa kadar kolesterol darah Anda tinggi',
               ),
               const SizedBox(height: 10),
               _buildRadioToggle(
-                currentValue: _cardiovascularHistory,
-                onChanged: (val) => setState(() => _cardiovascularHistory = val),
+                currentValue: _highCholesterol,
+                onChanged: (val) => setState(() => _highCholesterol = val),
               ),
               const SizedBox(height: 22),
 
-              // 8. Konsumsi Sayuran
+              // 6. Riwayat Merokok (Perokok)
               _buildQuestionTitle(
-                '8. Konsumsi Sayuran',
+                '6. Riwayat Merokok',
                 subtitle:
-                    'Rutin mengonsumsi sayuran dalam menu makan sehari-hari',
+                    'Apakah Anda perokok aktif atau pernah merokok minimal 100 batang sepanjang hidup',
               ),
               const SizedBox(height: 10),
               _buildRadioToggle(
-                currentValue: _vegetableConsumption,
-                onChanged: (val) => setState(() => _vegetableConsumption = val),
+                currentValue: _smokingHistory,
+                onChanged: (val) => setState(() => _smokingHistory = val),
               ),
               const SizedBox(height: 22),
 
-              // 9. Konsumsi Buah-buahan
+              // 7. Riwayat Stroke
               _buildQuestionTitle(
-                '9. Konsumsi Buah-buahan',
+                '7. Riwayat Stroke',
                 subtitle:
-                    'Rutin mengonsumsi buah-buahan segar setiap hari',
+                    'Apakah Anda pernah didiagnosis mengalami stroke oleh tenaga medis',
+              ),
+              const SizedBox(height: 10),
+              _buildRadioToggle(
+                currentValue: _strokeHistory,
+                onChanged: (val) => setState(() => _strokeHistory = val),
+              ),
+              const SizedBox(height: 22),
+
+              // 8. Riwayat Penyakit Jantung
+              _buildQuestionTitle(
+                '8. Penyakit Jantung',
+                subtitle:
+                    'Memiliki riwayat penyakit jantung koroner atau pernah mengalami serangan jantung',
+              ),
+              const SizedBox(height: 10),
+              _buildRadioToggle(
+                currentValue: _heartDiseaseHistory,
+                onChanged: (val) => setState(() => _heartDiseaseHistory = val),
+              ),
+              const SizedBox(height: 22),
+
+              // 9. Aktivitas Fisik
+              _buildQuestionTitle(
+                '9. Aktivitas Fisik',
+                subtitle:
+                    'Melakukan aktivitas fisik atau olahraga dalam 30 hari terakhir (di luar pekerjaan rutin)',
+              ),
+              const SizedBox(height: 10),
+              _buildRadioToggle(
+                currentValue: _physicalActivity,
+                onChanged: (val) => setState(() => _physicalActivity = val),
+              ),
+              const SizedBox(height: 22),
+
+              // 10. Konsumsi Buah-buahan
+              _buildQuestionTitle(
+                '10. Konsumsi Buah',
+                subtitle:
+                    'Rutin mengonsumsi buah-buahan minimal 1 kali atau lebih setiap hari',
               ),
               const SizedBox(height: 10),
               _buildRadioToggle(
@@ -919,16 +942,29 @@ class _RiskCheckScreenState extends State<RiskCheckScreen> {
               ),
               const SizedBox(height: 22),
 
-              // 10. Aktivitas Fisik
+              // 11. Konsumsi Sayuran
               _buildQuestionTitle(
-                '10. Aktivitas Fisik',
+                '11. Konsumsi Sayur',
                 subtitle:
-                    'Rutin melakukan aktivitas fisik atau olahraga sehari-hari',
+                    'Rutin mengonsumsi sayuran minimal 1 kali atau lebih setiap hari',
               ),
               const SizedBox(height: 10),
               _buildRadioToggle(
-                currentValue: _physicalActivity,
-                onChanged: (val) => setState(() => _physicalActivity = val),
+                currentValue: _vegetableConsumption,
+                onChanged: (val) => setState(() => _vegetableConsumption = val),
+              ),
+              const SizedBox(height: 22),
+
+              // 12. Konsumsi Alkohol Berat
+              _buildQuestionTitle(
+                '12. Konsumsi Alkohol Berat',
+                subtitle:
+                    'Memiliki kebiasaan mengonsumsi minuman beralkohol dalam jumlah tinggi secara rutin tiap minggu',
+              ),
+              const SizedBox(height: 10),
+              _buildRadioToggle(
+                currentValue: _heavyAlcohol,
+                onChanged: (val) => setState(() => _heavyAlcohol = val),
               ),
               const SizedBox(height: 28),
 
@@ -1316,15 +1352,15 @@ class _RiskCheckScreenState extends State<RiskCheckScreen> {
     );
   }
 
-  /// Tombol Jenis Kelamin (Laki-Laki / Perempuan, persis Image 1 tanpa icon)
+  /// Tombol Jenis Kelamin (Laki-laki / Perempuan sesuai format dataset baru)
   Widget _buildGenderToggle() {
     return Row(
       children: [
         Expanded(
           child: _buildGenderOption(
-            title: 'Laki-Laki',
-            isSelected: _gender == 'Laki-Laki',
-            onTap: () => setState(() => _gender = 'Laki-Laki'),
+            title: 'Laki-laki',
+            isSelected: _gender == 'Laki-laki',
+            onTap: () => setState(() => _gender = 'Laki-laki'),
           ),
         ),
         const SizedBox(width: 12),

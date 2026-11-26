@@ -2,22 +2,34 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/services.dart' show rootBundle;
 
-/// Hasil prediksi Naive Bayes.
+/// Hasil prediksi Categorical Naive Bayes (3 kelas: Tidak diabetes, Prediabetes, Diabetes).
 class HasilPrediksi {
-  final String kelas;                       // label kelas dengan probabilitas tertinggi
-  final Map<String, double> probabilitas;   // 0.0 - 1.0 untuk tiap kelas
-  final bool berisiko;                      // true jika kelas = Diabetes
+  final String kelas;                     // label kelas dengan probabilitas tertinggi
+  final Map<String, double> probabilitas; // 0.0 - 1.0 untuk tiap kelas
+  final bool berisiko;                    // true jika kelas = Diabetes atau Prediabetes
 
   HasilPrediksi(this.kelas, this.probabilitas, this.berisiko);
 
+  double get probabilitasTidakDiabetes =>
+      probabilitas['Tidak diabetes'] ?? 0.0;
+
+  double get probabilitasPrediabetes =>
+      probabilitas['Prediabetes'] ?? 0.0;
+
   double get probabilitasDiabetes =>
-      probabilitas['Diabetes'] ??
-      probabilitas['Diabetes Melitus Tipe 2'] ??
-      0.0;
+      probabilitas['Diabetes'] ?? 0.0;
+
+  /// Gabungan probabilitas risiko (Prediabetes + Diabetes)
+  double get probabilitasRisikoTotal =>
+      (probabilitasPrediabetes + probabilitasDiabetes).clamp(0.0, 1.0);
+
+  bool get isTidakDiabetes => kelas == 'Tidak diabetes';
+  bool get isPrediabetes => kelas == 'Prediabetes';
+  bool get isDiabetes => kelas == 'Diabetes';
 }
 
-/// Categorical Naive Bayes yang parameternya dibaca dari model_nb_dcare.json
-/// (hasil training di Google Colab).
+/// Categorical Naive Bayes (alpha=1.0) yang parameternya diekspor langsung dari
+/// model_naive_bayes.pkl (253.680 data, 12 fitur, 3 kelas) ke assets/model_nb_dcare.json.
 class NaiveBayesModel {
   final List<String> fitur;
   final Map<String, List<String>> kategori;
@@ -27,8 +39,15 @@ class NaiveBayesModel {
   final List<int> batasUsia;
   final List<String> labelUsia;
 
-  NaiveBayesModel._(this.fitur, this.kategori, this.kelas, this.logPrior,
-      this.logLikelihood, this.batasUsia, this.labelUsia);
+  NaiveBayesModel._(
+    this.fitur,
+    this.kategori,
+    this.kelas,
+    this.logPrior,
+    this.logLikelihood,
+    this.batasUsia,
+    this.labelUsia,
+  );
 
   static Future<NaiveBayesModel> muat(
       [String path = 'assets/model_nb_dcare.json']) async {
@@ -58,8 +77,10 @@ class NaiveBayesModel {
     );
   }
 
-  /// [input] berisi kategori (bukan angka) dengan nama kunci persis seperti di
-  /// `fitur`, misalnya {'JK': 'Perempuan', 'Usia': '35-49', 'IMT': 'Normal', ...}
+  /// [input] berisi 12 kategori sesuai `fitur` di model_nb_dcare.json:
+  /// Tekanan_Darah_Tinggi, Kolesterol_Tinggi, Perokok, Stroke, Penyakit_Jantung,
+  /// Aktivitas_Fisik, Konsumsi_Buah, Konsumsi_Sayur, Alkohol_Berat,
+  /// Jenis_Kelamin, Kelompok_Usia, BMI_Kategori.
   HasilPrediksi prediksi(Map<String, String> input) {
     final skor = List<double>.from(logPrior);
 
@@ -77,7 +98,7 @@ class NaiveBayesModel {
       }
     }
 
-    // Normalisasi dengan trik log-sum-exp agar stabil
+    // Normalisasi dengan trik log-sum-exp agar stabil (identik dengan scikit-learn)
     final maks = skor.reduce(math.max);
     final eksp = skor.map((s) => math.exp(s - maks)).toList();
     final total = eksp.reduce((a, b) => a + b);
@@ -92,12 +113,14 @@ class NaiveBayesModel {
       for (var i = 0; i < kelas.length; i++) kelas[i]: prob[i],
     };
     final kelasTerpilih = kelas[idx];
-    final isBerisiko = kelasTerpilih == 'Diabetes' ||
-        kelasTerpilih == 'Diabetes Melitus Tipe 2';
-    return HasilPrediksi(kelasTerpilih, peta, isBerisiko);
+    return HasilPrediksi(
+      kelasTerpilih,
+      peta,
+      kelasTerpilih != 'Tidak diabetes',
+    );
   }
 
-  /// Umur (tahun) -> kelompok umur sesuai batas di JSON.
+  /// Umur (tahun) -> kelompok umur 13 kategori sesuai dataset baru (18–24 tahun s/d 80 tahun ke atas).
   String kelompokUsia(int umur) {
     for (var i = 0; i < batasUsia.length; i++) {
       if (umur < batasUsia[i]) return labelUsia[i];

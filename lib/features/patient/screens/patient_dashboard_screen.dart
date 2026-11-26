@@ -1863,14 +1863,14 @@ class _PatientDashboardScreenState extends State<PatientDashboardScreen> {
       },
       {
         'icon': Icons.bloodtype_rounded,
-        'label': 'Kadar Gula',
+        'label': 'Kolesterol',
         'value': risk.glucoseLevel,
         'color': const Color(0xFFE65100),
         'bg': const Color(0xFFFFF3E0),
       },
       {
-        'icon': Icons.family_restroom_rounded,
-        'label': 'Riwayat Keluarga Diabetes',
+        'icon': Icons.monitor_heart_rounded,
+        'label': 'Riwayat Komorbid',
         'value': risk.familyHistory,
         'color': const Color(0xFF4527A0),
         'bg': const Color(0xFFEDE7F6),
