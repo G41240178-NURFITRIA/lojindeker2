@@ -1,7 +1,10 @@
+import 'dart:async';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../../../core/services/consultation_booking_service.dart';
+import '../models/consultation_booking_model.dart';
 import 'consultation_list_screen.dart';
-import 'medication_reminder_screen.dart';
 
 enum HealthEventType {
   doctorAppointment,
@@ -52,14 +55,14 @@ class _HealthCalendarScreenState extends State<HealthCalendarScreen> {
   static const Color _primaryPink = Color(0xFFF06292);
   static const Color _darkRose = Color(0xFFD81B60);
   static const Color _maroon = Color(0xFFB81018);
+  static const Color _eventDotRed = Color(0xFFE53935);
 
   late DateTime _selectedDate;
   late DateTime _currentMonth;
-  String _selectedFilter = 'Semua';
 
-  late List<HealthEvent> _events;
-
-  final List<String> _filters = ['Semua', 'Kontrol Dokter', 'Minum Obat', 'Cek Gula'];
+  final List<HealthEvent> _events = [];
+  StreamSubscription<List<ConsultationBookingModel>>? _bookingsSub;
+  bool _isLoading = true;
 
   @override
   void initState() {
@@ -69,67 +72,91 @@ class _HealthCalendarScreenState extends State<HealthCalendarScreen> {
     _selectedDate = DateTime(targetDate.year, targetDate.month, targetDate.day);
     _currentMonth = DateTime(targetDate.year, targetDate.month, 1);
 
-    _events = [
-      HealthEvent(
-        id: 'ev-1',
-        title: 'Kontrol Rutin Spesialis Penyakit Dalam',
-        subtitle: 'Pemeriksaan tensi & evaluasi resep rutin',
-        time: '09:00 - 10:30 WIB',
-        date: DateTime(now.year, now.month, now.day),
-        type: HealthEventType.doctorAppointment,
-        doctorName: 'dr. Afieta Putri, Sp.PD',
-        location: 'Poli Spesialis Deker Medika',
-      ),
-      HealthEvent(
-        id: 'ev-2',
-        title: 'Minum Metformin 500mg',
-        subtitle: '1 Tablet sesudah sarapan pagi',
-        time: '08:00 WIB',
-        date: DateTime(now.year, now.month, now.day),
-        type: HealthEventType.medication,
-        isCompleted: true,
-      ),
-      HealthEvent(
-        id: 'ev-3',
-        title: 'Cek Gula Darah Puasa (GDP)',
-        subtitle: 'Target ideal: 80 - 130 mg/dL',
-        time: '07:00 WIB',
-        date: DateTime(now.year, now.month, now.day),
-        type: HealthEventType.bloodSugarCheck,
-        isCompleted: true,
-      ),
-      HealthEvent(
-        id: 'ev-4',
-        title: 'Tes Laboratorium HbA1c 3 Bulanan',
-        subtitle: 'Cek rata-rata gula darah triwulanan',
-        time: '08:30 WIB',
-        date: DateTime(now.year, now.month, now.day).add(const Duration(days: 3)),
-        type: HealthEventType.labTest,
-        location: 'Laboratorium Klinik Deker',
-      ),
-      HealthEvent(
-        id: 'ev-5',
-        title: 'Konsultasi Lanjutan Gula Darah',
-        subtitle: 'Review hasil lab dan pola makan',
-        time: '14:00 WIB',
-        date: DateTime(now.year, now.month, now.day).add(const Duration(days: 5)),
-        type: HealthEventType.doctorAppointment,
-        doctorName: 'dr. Kaka, Sp.PD-KEMD',
-        location: 'Klinik Rawat Jalan Deker',
-      ),
-      HealthEvent(
-        id: 'ev-6',
-        title: 'Minum Glimepiride 2mg',
-        subtitle: '1 Tablet sebelum makan malam',
-        time: '20:00 WIB',
-        date: DateTime(now.year, now.month, now.day),
-        type: HealthEventType.medication,
-      ),
-    ];
-
     if (widget.newEvent != null) {
-      _events.insert(0, widget.newEvent!);
+      _events.add(widget.newEvent!);
     }
+
+    _listenConsultationBookings();
+  }
+
+  @override
+  void dispose() {
+    _bookingsSub?.cancel();
+    super.dispose();
+  }
+
+  DateTime _parseBookingDate(ConsultationBookingModel booking) {
+    if (booking.dateKey.contains('-')) {
+      final parts = booking.dateKey.split('-');
+      if (parts.length >= 3) {
+        final year = int.tryParse(parts[0].trim());
+        final month = int.tryParse(parts[1].trim());
+        final day = int.tryParse(parts[2].trim());
+        if (year != null && month != null && day != null) {
+          return DateTime(year, month, day);
+        }
+      }
+    }
+    final fallback = booking.createdAt ?? DateTime.now();
+    return DateTime(fallback.year, fallback.month, fallback.day);
+  }
+
+  HealthEvent _mapBookingToEvent(ConsultationBookingModel booking) {
+    final parsedDate = _parseBookingDate(booking);
+    final rawTime = booking.timeSlot.trim();
+    final formattedTime = rawTime.isEmpty
+        ? '-'
+        : (rawTime.toUpperCase().contains('WIB') ? rawTime : '$rawTime WIB');
+    final specialty = booking.doctorSpecialty.trim();
+    final complaint = booking.complaint.trim();
+
+    return HealthEvent(
+      id: booking.id,
+      title: specialty.isNotEmpty
+          ? 'Konsultasi $specialty'
+          : 'Konsultasi Dokter',
+      subtitle: complaint.isNotEmpty
+          ? complaint
+          : 'Jadwal konsultasi dokter terjadwal',
+      time: formattedTime,
+      date: parsedDate,
+      type: HealthEventType.doctorAppointment,
+      doctorName: booking.doctorName.trim(),
+    );
+  }
+
+  void _listenConsultationBookings() {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null || uid.isEmpty) {
+      setState(() => _isLoading = false);
+      return;
+    }
+
+    _bookingsSub = ConsultationBookingService.instance
+        .streamPatientBookings(uid)
+        .listen(
+      (bookings) {
+        if (!mounted) return;
+        final mapped = bookings.map(_mapBookingToEvent).toList();
+        if (widget.newEvent != null &&
+            !mapped.any((e) => e.id == widget.newEvent!.id)) {
+          mapped.insert(0, widget.newEvent!);
+        }
+        mapped.sort((a, b) => a.time.compareTo(b.time));
+
+        setState(() {
+          _events
+            ..clear()
+            ..addAll(mapped);
+          _isLoading = false;
+        });
+      },
+      onError: (_) {
+        if (mounted) {
+          setState(() => _isLoading = false);
+        }
+      },
+    );
   }
 
   void _previousMonth() {
@@ -146,345 +173,17 @@ class _HealthCalendarScreenState extends State<HealthCalendarScreen> {
 
   List<HealthEvent> _getEventsForDate(DateTime date) {
     return _events.where((e) {
-      final sameDay = e.date.year == date.year && e.date.month == date.month && e.date.day == date.day;
-      if (!sameDay) return false;
-
-      if (_selectedFilter == 'Kontrol Dokter') {
-        return e.type == HealthEventType.doctorAppointment;
-      } else if (_selectedFilter == 'Minum Obat') {
-        return e.type == HealthEventType.medication;
-      } else if (_selectedFilter == 'Cek Gula') {
-        return e.type == HealthEventType.bloodSugarCheck || e.type == HealthEventType.labTest;
-      }
-      return true;
+      return e.date.year == date.year &&
+          e.date.month == date.month &&
+          e.date.day == date.day;
     }).toList();
   }
 
   bool _hasEventsOnDate(DateTime date) {
     return _events.any((e) =>
-        e.date.year == date.year && e.date.month == date.month && e.date.day == date.day);
-  }
-
-  void _showAddEventSheet() {
-    final titleController = TextEditingController();
-    final subtitleController = TextEditingController();
-    TimeOfDay selectedTime = const TimeOfDay(hour: 9, minute: 0);
-    DateTime selectedEventDate = _selectedDate;
-    HealthEventType selectedType = HealthEventType.doctorAppointment;
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (sheetContext) {
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            final formattedTime =
-                '${selectedTime.hour.toString().padLeft(2, '0')}:${selectedTime.minute.toString().padLeft(2, '0')} WIB';
-
-            return Container(
-              padding: EdgeInsets.only(
-                left: 20,
-                right: 20,
-                top: 20,
-                bottom: MediaQuery.of(sheetContext).viewInsets.bottom + 20,
-              ),
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 40,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFE0E0E0),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF9EAEB),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Icon(Icons.event_note_rounded, color: _maroon, size: 22),
-                        ),
-                        const SizedBox(width: 12),
-                        Text(
-                          'Tambah Agenda Kesehatan',
-                          style: GoogleFonts.poppins(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: const Color(0xFF141414),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-
-                    // Kategori Agenda
-                    Text(
-                      'Jenis Agenda',
-                      style: GoogleFonts.poppins(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: const Color(0xFF424242),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        ChoiceChip(
-                          label: const Text('Kontrol Dokter'),
-                          selected: selectedType == HealthEventType.doctorAppointment,
-                          selectedColor: const Color(0xFFF9EAEB),
-                          labelStyle: GoogleFonts.poppins(
-                            fontSize: 11,
-                            color: selectedType == HealthEventType.doctorAppointment ? _maroon : const Color(0xFF616161),
-                            fontWeight: selectedType == HealthEventType.doctorAppointment ? FontWeight.w600 : FontWeight.w400,
-                          ),
-                          onSelected: (val) => setModalState(() => selectedType = HealthEventType.doctorAppointment),
-                        ),
-                        ChoiceChip(
-                          label: const Text('Minum Obat'),
-                          selected: selectedType == HealthEventType.medication,
-                          selectedColor: const Color(0xFFF9EAEB),
-                          labelStyle: GoogleFonts.poppins(
-                            fontSize: 11,
-                            color: selectedType == HealthEventType.medication ? _maroon : const Color(0xFF616161),
-                            fontWeight: selectedType == HealthEventType.medication ? FontWeight.w600 : FontWeight.w400,
-                          ),
-                          onSelected: (val) => setModalState(() => selectedType = HealthEventType.medication),
-                        ),
-                        ChoiceChip(
-                          label: const Text('Cek Gula / Lab'),
-                          selected: selectedType == HealthEventType.bloodSugarCheck,
-                          selectedColor: const Color(0xFFF9EAEB),
-                          labelStyle: GoogleFonts.poppins(
-                            fontSize: 11,
-                            color: selectedType == HealthEventType.bloodSugarCheck ? _maroon : const Color(0xFF616161),
-                            fontWeight: selectedType == HealthEventType.bloodSugarCheck ? FontWeight.w600 : FontWeight.w400,
-                          ),
-                          onSelected: (val) => setModalState(() => selectedType = HealthEventType.bloodSugarCheck),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-
-                    // Judul
-                    Text(
-                      'Nama Agenda / Dokter / Tes',
-                      style: GoogleFonts.poppins(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: const Color(0xFF424242),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    TextField(
-                      controller: titleController,
-                      decoration: InputDecoration(
-                        hintText: 'Misal: Kontrol dr. Afieta Putri, Sp.PD',
-                        hintStyle: GoogleFonts.poppins(fontSize: 12, color: const Color(0xFF9E9E9E)),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        filled: true,
-                        fillColor: const Color(0xFFFAFAFA),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFE0E0E0))),
-                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFE0E0E0))),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-
-                    // Catatan / Lokasi
-                    Text(
-                      'Catatan / Lokasi',
-                      style: GoogleFonts.poppins(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: const Color(0xFF424242),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    TextField(
-                      controller: subtitleController,
-                      decoration: InputDecoration(
-                        hintText: 'Misal: Poli Penyakit Dalam RS Deker Medika',
-                        hintStyle: GoogleFonts.poppins(fontSize: 12, color: const Color(0xFF9E9E9E)),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        filled: true,
-                        fillColor: const Color(0xFFFAFAFA),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFE0E0E0))),
-                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFE0E0E0))),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-
-                    // Tanggal & Jam
-                    Row(
-                      children: [
-                        Expanded(
-                          child: InkWell(
-                            onTap: () async {
-                              final pickedDate = await showDatePicker(
-                                context: context,
-                                initialDate: selectedEventDate,
-                                firstDate: DateTime.now().subtract(const Duration(days: 30)),
-                                lastDate: DateTime.now().add(const Duration(days: 365)),
-                              );
-                              if (pickedDate != null) {
-                                setModalState(() => selectedEventDate = pickedDate);
-                              }
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFFAFAFA),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: const Color(0xFFE0E0E0)),
-                              ),
-                              child: Row(
-                                children: [
-                                  const Icon(Icons.calendar_today_rounded, size: 16, color: _maroon),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      '${selectedEventDate.day}/${selectedEventDate.month}/${selectedEventDate.year}',
-                                      style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: InkWell(
-                            onTap: () async {
-                              final pickedTime = await showTimePicker(
-                                context: sheetContext,
-                                initialTime: selectedTime,
-                              );
-                              if (pickedTime != null) {
-                                setModalState(() => selectedTime = pickedTime);
-                              }
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFFAFAFA),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: const Color(0xFFE0E0E0)),
-                              ),
-                              child: Row(
-                                children: [
-                                  const Icon(Icons.access_time_rounded, size: 16, color: _maroon),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      formattedTime,
-                                      style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 24),
-
-                    // Actions
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: () => Navigator.pop(sheetContext),
-                            style: OutlinedButton.styleFrom(
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                            ),
-                            child: Text(
-                              'Batal',
-                              style: GoogleFonts.poppins(color: const Color(0xFF757575), fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          flex: 2,
-                          child: ElevatedButton(
-                            onPressed: () {
-                              final text = titleController.text.trim();
-                              if (text.isEmpty) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text('Nama agenda tidak boleh kosong', style: GoogleFonts.poppins(fontSize: 12)),
-                                    backgroundColor: Colors.red.shade700,
-                                  ),
-                                );
-                                return;
-                              }
-
-                              final newEvent = HealthEvent(
-                                id: 'ev-${DateTime.now().millisecondsSinceEpoch}',
-                                title: text,
-                                subtitle: subtitleController.text.trim().isEmpty
-                                    ? 'Agenda Kesehatan Pribadi'
-                                    : subtitleController.text.trim(),
-                                time: formattedTime,
-                                date: selectedEventDate,
-                                type: selectedType,
-                              );
-
-                              setState(() {
-                                _events.add(newEvent);
-                                _selectedDate = selectedEventDate;
-                              });
-
-                              Navigator.pop(sheetContext);
-
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text('Agenda "$text" berhasil ditambahkan ke kalender', style: GoogleFonts.poppins(fontSize: 12)),
-                                  backgroundColor: const Color(0xFF2E7D32),
-                                ),
-                              );
-                            },
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: _maroon,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              elevation: 0,
-                            ),
-                            child: Text(
-                              'Simpan Agenda',
-                              style: GoogleFonts.poppins(color: Colors.white, fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
+        e.date.year == date.year &&
+        e.date.month == date.month &&
+        e.date.day == date.day);
   }
 
   Widget _buildMonthHeader() {
@@ -492,7 +191,8 @@ class _HealthCalendarScreenState extends State<HealthCalendarScreen> {
       'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
       'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
     ];
-    final monthStr = '${monthNames[_currentMonth.month - 1]} ${_currentMonth.year}';
+    final monthStr =
+        '${monthNames[_currentMonth.month - 1]} ${_currentMonth.year}';
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -511,7 +211,8 @@ class _HealthCalendarScreenState extends State<HealthCalendarScreen> {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           IconButton(
-            icon: const Icon(Icons.chevron_left_rounded, color: _maroon, size: 28),
+            icon: const Icon(Icons.chevron_left_rounded,
+                color: _maroon, size: 28),
             onPressed: _previousMonth,
           ),
           Text(
@@ -523,7 +224,8 @@ class _HealthCalendarScreenState extends State<HealthCalendarScreen> {
             ),
           ),
           IconButton(
-            icon: const Icon(Icons.chevron_right_rounded, color: _maroon, size: 28),
+            icon: const Icon(Icons.chevron_right_rounded,
+                color: _maroon, size: 28),
             onPressed: _nextMonth,
           ),
         ],
@@ -532,8 +234,10 @@ class _HealthCalendarScreenState extends State<HealthCalendarScreen> {
   }
 
   Widget _buildCalendarGrid() {
-    final daysInMonth = DateTime(_currentMonth.year, _currentMonth.month + 1, 0).day;
-    final firstWeekday = DateTime(_currentMonth.year, _currentMonth.month, 1).weekday; // 1 = Mon, 7 = Sun
+    final daysInMonth =
+        DateTime(_currentMonth.year, _currentMonth.month + 1, 0).day;
+    final firstWeekday =
+        DateTime(_currentMonth.year, _currentMonth.month, 1).weekday; // 1 = Mon, 7 = Sun
 
     final weekTitles = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
 
@@ -590,13 +294,15 @@ class _HealthCalendarScreenState extends State<HealthCalendarScreen> {
               }
 
               final dayNum = dayOffset + 1;
-              final thisDate = DateTime(_currentMonth.year, _currentMonth.month, dayNum);
+              final thisDate =
+                  DateTime(_currentMonth.year, _currentMonth.month, dayNum);
               final isSelected = _selectedDate.year == thisDate.year &&
                   _selectedDate.month == thisDate.month &&
                   _selectedDate.day == thisDate.day;
-              final isToday = DateTime.now().year == thisDate.year &&
-                  DateTime.now().month == thisDate.month &&
-                  DateTime.now().day == thisDate.day;
+              final now = DateTime.now();
+              final isToday = now.year == thisDate.year &&
+                  now.month == thisDate.month &&
+                  now.day == thisDate.day;
               final hasEvent = _hasEventsOnDate(thisDate);
 
               return InkWell(
@@ -610,7 +316,9 @@ class _HealthCalendarScreenState extends State<HealthCalendarScreen> {
                   decoration: BoxDecoration(
                     color: isSelected
                         ? _primaryPink
-                        : (isToday ? const Color(0xFFFFF0F5) : Colors.transparent),
+                        : (isToday
+                            ? const Color(0xFFFFF0F5)
+                            : Colors.transparent),
                     borderRadius: BorderRadius.circular(10),
                     border: isToday && !isSelected
                         ? Border.all(color: _primaryPink, width: 1.2)
@@ -623,7 +331,9 @@ class _HealthCalendarScreenState extends State<HealthCalendarScreen> {
                         '$dayNum',
                         style: GoogleFonts.poppins(
                           fontSize: 13,
-                          fontWeight: isSelected || isToday ? FontWeight.w700 : FontWeight.w500,
+                          fontWeight: isSelected || isToday
+                              ? FontWeight.w700
+                              : FontWeight.w500,
                           color: isSelected
                               ? Colors.white
                               : (isToday ? _maroon : const Color(0xFF212121)),
@@ -635,7 +345,7 @@ class _HealthCalendarScreenState extends State<HealthCalendarScreen> {
                           width: 5,
                           height: 5,
                           decoration: BoxDecoration(
-                            color: isSelected ? Colors.white : _darkRose,
+                            color: isSelected ? Colors.white : _eventDotRed,
                             shape: BoxShape.circle,
                           ),
                         ),
@@ -646,41 +356,6 @@ class _HealthCalendarScreenState extends State<HealthCalendarScreen> {
             },
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildFilterChips() {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: _filters.map((filter) {
-          final isSelected = _selectedFilter == filter;
-          return Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: FilterChip(
-              label: Text(filter),
-              selected: isSelected,
-              selectedColor: _primaryPink,
-              backgroundColor: Colors.white,
-              checkmarkColor: Colors.white,
-              labelStyle: GoogleFonts.poppins(
-                fontSize: 12,
-                fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
-                color: isSelected ? Colors.white : const Color(0xFF424242),
-              ),
-              side: BorderSide(
-                color: isSelected ? _primaryPink : const Color(0xFFE0E0E0),
-              ),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-              onSelected: (val) {
-                setState(() {
-                  _selectedFilter = filter;
-                });
-              },
-            ),
-          );
-        }).toList(),
       ),
     );
   }
@@ -696,7 +371,7 @@ class _HealthCalendarScreenState extends State<HealthCalendarScreen> {
         badgeColor = const Color(0xFF1976D2);
         iconBg = const Color(0xFFE3F2FD);
         icon = Icons.local_hospital_rounded;
-        badgeText = 'Kontrol Dokter';
+        badgeText = 'Konsultasi Dokter';
         break;
       case HealthEventType.medication:
         badgeColor = _darkRose;
@@ -725,7 +400,7 @@ class _HealthCalendarScreenState extends State<HealthCalendarScreen> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: event.isCompleted ? const Color(0xFFA5D6A7) : const Color(0xFFFCE4EC),
+          color: const Color(0xFFFCE4EC),
           width: 1.2,
         ),
         boxShadow: [
@@ -755,7 +430,8 @@ class _HealthCalendarScreenState extends State<HealthCalendarScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 2),
                       decoration: BoxDecoration(
                         color: iconBg,
                         borderRadius: BorderRadius.circular(6),
@@ -781,68 +457,60 @@ class _HealthCalendarScreenState extends State<HealthCalendarScreen> {
                   ],
                 ),
               ),
-              IconButton(
-                icon: Icon(
-                  event.isCompleted ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
-                  color: event.isCompleted ? const Color(0xFF2E7D32) : const Color(0xFFBDBDBD),
-                  size: 24,
-                ),
-                onPressed: () {
-                  setState(() {
-                    event.isCompleted = !event.isCompleted;
-                  });
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        event.isCompleted
-                            ? 'Agenda "${event.title}" telah diselesaikan ✓'
-                            : 'Status "${event.title}" dikembalikan',
-                        style: GoogleFonts.poppins(fontSize: 12),
-                      ),
-                      backgroundColor: event.isCompleted ? const Color(0xFF2E7D32) : const Color(0xFF616161),
-                      duration: const Duration(seconds: 2),
-                    ),
-                  );
-                },
-              ),
             ],
           ),
           const SizedBox(height: 8),
           Text(
             event.subtitle,
-            style: GoogleFonts.poppins(fontSize: 11.5, color: const Color(0xFF616161)),
+            style: GoogleFonts.poppins(
+              fontSize: 11.5,
+              color: const Color(0xFF616161),
+            ),
           ),
           const SizedBox(height: 8),
           const Divider(height: 1),
           const SizedBox(height: 8),
           Row(
             children: [
-              const Icon(Icons.access_time_rounded, size: 14, color: _primaryPink),
+              const Icon(Icons.access_time_rounded,
+                  size: 14, color: _primaryPink),
               const SizedBox(width: 4),
               Text(
                 event.time,
-                style: GoogleFonts.poppins(fontSize: 11, fontWeight: FontWeight.w600, color: const Color(0xFF424242)),
+                style: GoogleFonts.poppins(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: const Color(0xFF424242),
+                ),
               ),
               if (event.doctorName.isNotEmpty) ...[
                 const SizedBox(width: 12),
-                const Icon(Icons.person_pin_rounded, size: 14, color: _primaryPink),
+                const Icon(Icons.person_pin_rounded,
+                    size: 14, color: _primaryPink),
                 const SizedBox(width: 4),
                 Expanded(
                   child: Text(
                     event.doctorName,
-                    style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF616161)),
+                    style: GoogleFonts.poppins(
+                      fontSize: 11,
+                      color: const Color(0xFF616161),
+                    ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
               ] else if (event.location.isNotEmpty) ...[
                 const SizedBox(width: 12),
-                const Icon(Icons.location_on_rounded, size: 14, color: _primaryPink),
+                const Icon(Icons.location_on_rounded,
+                    size: 14, color: _primaryPink),
                 const SizedBox(width: 4),
                 Expanded(
                   child: Text(
                     event.location,
-                    style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF616161)),
+                    style: GoogleFonts.poppins(
+                      fontSize: 11,
+                      color: const Color(0xFF616161),
+                    ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -871,7 +539,8 @@ class _HealthCalendarScreenState extends State<HealthCalendarScreen> {
         backgroundColor: const Color(0xFFF06292),
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 20),
+          icon: const Icon(Icons.arrow_back_ios_new_rounded,
+              color: Colors.white, size: 20),
           onPressed: () => Navigator.pop(context),
         ),
         title: Text(
@@ -898,116 +567,72 @@ class _HealthCalendarScreenState extends State<HealthCalendarScreen> {
               _buildCalendarGrid(),
               const SizedBox(height: 16),
 
-              // Quick Actions Banner (Konsultasi & Pengingat Obat)
-              Row(
-                children: [
-                  Expanded(
-                    child: InkWell(
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (_) => const ConsultationListScreen()),
-                        );
-                      },
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: const Color(0xFFF8BBD0)),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.medical_services_outlined, size: 18, color: _darkRose),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'Jadwal Dokter',
-                                style: GoogleFonts.poppins(fontSize: 11, fontWeight: FontWeight.w600, color: _darkRose),
-                              ),
-                            ),
-                          ],
-                        ),
+              // Tombol Jadwal Dokter Full Width (selebar kalender)
+              SizedBox(
+                width: double.infinity,
+                child: InkWell(
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const ConsultationListScreen(),
                       ),
+                    );
+                  },
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 12,
+                      horizontal: 14,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFF8BBD0)),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(
+                          Icons.medical_services_outlined,
+                          size: 18,
+                          color: _darkRose,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Jadwal Dokter',
+                          style: GoogleFonts.poppins(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: _darkRose,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: InkWell(
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (_) => const MedicationReminderScreen()),
-                        );
-                      },
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: const Color(0xFFF8BBD0)),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.alarm_on_rounded, size: 18, color: _darkRose),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'Pengingat Obat',
-                                style: GoogleFonts.poppins(fontSize: 11, fontWeight: FontWeight.w600, color: _darkRose),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
               const SizedBox(height: 18),
 
-              // Filter Chips
-              _buildFilterChips(),
-              const SizedBox(height: 16),
-
               // Selected Date Header
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Agenda: $selectedDateStr',
-                        style: GoogleFonts.poppins(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF212121),
-                        ),
-                      ),
-                      Text(
-                        '${dailyEvents.length} agenda terjadwal pada hari ini',
-                        style: GoogleFonts.poppins(
-                          fontSize: 11,
-                          color: const Color(0xFF757575),
-                        ),
-                      ),
-                    ],
-                  ),
-                  ElevatedButton.icon(
-                    onPressed: _showAddEventSheet,
-                    icon: const Icon(Icons.add, size: 14, color: Colors.white),
-                    label: Text(
-                      'Agenda',
-                      style: GoogleFonts.poppins(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.white),
+                  Text(
+                    'Agenda: $selectedDateStr',
+                    style: GoogleFonts.poppins(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF212121),
                     ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: _maroon,
-                      elevation: 0,
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  Text(
+                    dailyEvents.isEmpty
+                        ? 'Tidak ada agenda pada hari ini'
+                        : '${dailyEvents.length} agenda konsultasi terjadwal',
+                    style: GoogleFonts.poppins(
+                      fontSize: 11,
+                      color: const Color(0xFF757575),
                     ),
                   ),
                 ],
@@ -1015,10 +640,28 @@ class _HealthCalendarScreenState extends State<HealthCalendarScreen> {
               const SizedBox(height: 12),
 
               // Events List for Selected Day
-              if (dailyEvents.isEmpty)
+              if (_isLoading && _events.isEmpty)
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
+                  padding: const EdgeInsets.symmetric(vertical: 32),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: const Color(0xFFFCE4EC)),
+                  ),
+                  child: const Center(
+                    child: CircularProgressIndicator(
+                      valueColor: AlwaysStoppedAnimation<Color>(_primaryPink),
+                    ),
+                  ),
+                )
+              else if (dailyEvents.isEmpty)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 32,
+                    horizontal: 20,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(16),
@@ -1026,21 +669,20 @@ class _HealthCalendarScreenState extends State<HealthCalendarScreen> {
                   ),
                   child: Column(
                     children: [
-                      const Icon(Icons.event_available_rounded, size: 44, color: Color(0xFFBDBDBD)),
+                      const Icon(
+                        Icons.event_available_rounded,
+                        size: 44,
+                        color: Color(0xFFBDBDBD),
+                      ),
                       const SizedBox(height: 8),
                       Text(
-                        'Tidak Ada Agenda Pada Tanggal Ini',
+                        'Tidak ada agenda pada hari ini',
+                        textAlign: TextAlign.center,
                         style: GoogleFonts.poppins(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
                           color: const Color(0xFF616161),
                         ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Tekan "+ Agenda" untuk mencatat jadwal kontrol dokter atau pengingat kesehatan Anda.',
-                        textAlign: TextAlign.center,
-                        style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF9E9E9E)),
                       ),
                     ],
                   ),
