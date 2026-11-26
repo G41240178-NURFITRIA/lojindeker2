@@ -1097,32 +1097,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
   Future<void> _confirmLogout(BuildContext context) async {
     final nav = Navigator.of(context);
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Konfirmasi Keluar', style: GoogleFonts.poppins(fontWeight: FontWeight.w700)),
-        content: const Text('Apakah Anda yakin ingin keluar dari akun Admin?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFD81B60)),
-            child: const Text('Keluar', style: TextStyle(color: Colors.white)),
-          ),
-        ],
-      ),
+    await AuthService.instance.signOut(
+      fullName: _adminDisplayName,
+      role: 'admin',
     );
-
-    if (confirmed == true) {
-      await AuthService.instance.signOut(
-        fullName: _adminDisplayName,
-        role: 'admin',
-      );
-      nav.pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const LandingScreen()),
-        (route) => false,
-      );
-    }
+    nav.pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const LandingScreen()),
+      (route) => false,
+    );
   }
 
   /// Bottom Navigation Bar (Interactive - Home dan Profil)
@@ -1879,33 +1861,41 @@ class _KelolaArtikelModalContentState extends State<_KelolaArtikelModalContent> 
                                   ),
                                   if (detectedVideoId.isNotEmpty) ...[
                                     const SizedBox(height: 12),
-                                    Row(
-                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        Text(
-                                          'Preview Thumbnail YouTube:',
-                                          style: GoogleFonts.poppins(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w600,
-                                            color: const Color(0xFFC62828),
-                                          ),
-                                        ),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFFE8F5E9),
-                                            borderRadius: BorderRadius.circular(10),
-                                          ),
-                                          child: Text(
-                                            'In-App Ready • $detectedVideoId',
+                                    SizedBox(
+                                      width: double.infinity,
+                                      child: Wrap(
+                                        spacing: 8,
+                                        runSpacing: 4,
+                                        alignment: WrapAlignment.spaceBetween,
+                                        crossAxisAlignment: WrapCrossAlignment.center,
+                                        children: [
+                                          Text(
+                                            'Preview Thumbnail YouTube:',
                                             style: GoogleFonts.poppins(
-                                              fontSize: 9.5,
+                                              fontSize: 11,
                                               fontWeight: FontWeight.w600,
-                                              color: const Color(0xFF2E7D32),
+                                              color: const Color(0xFFC62828),
                                             ),
                                           ),
-                                        ),
-                                      ],
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFE8F5E9),
+                                              borderRadius: BorderRadius.circular(10),
+                                            ),
+                                            child: Text(
+                                              'In-App Ready • $detectedVideoId',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: GoogleFonts.poppins(
+                                                fontSize: 9.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: const Color(0xFF2E7D32),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                     const SizedBox(height: 6),
                                     SizedBox(
