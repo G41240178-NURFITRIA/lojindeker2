@@ -197,7 +197,38 @@ class ConsultationBookingService {
     return newBooking;
   }
 
-  /// Membatalkan booking konsultasi
+  /// Membatalkan booking konsultasi beserta pengajuan pengembalian dana (refund)
+  Future<String> cancelBookingWithRefund({
+    required String bookingId,
+    required String cancelReason,
+    required int refundAmount,
+    required String refundMethod,
+    required String refundAccountNumber,
+    required String refundAccountName,
+  }) async {
+    final now = DateTime.now();
+    final datePart =
+        '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+    final randPart = (now.millisecondsSinceEpoch % 10000).toString().padLeft(4, '0');
+    final refundRefId = 'RFD-$datePart-$randPart';
+    final hasRefund = refundAmount > 0;
+
+    await _db.collection('consultation_bookings').doc(bookingId).update({
+      'status': 'cancelled',
+      'cancelledAt': FieldValue.serverTimestamp(),
+      'cancelReason': cancelReason.trim(),
+      'refundStatus': hasRefund ? 'processing' : 'none',
+      'refundAmount': refundAmount,
+      'refundMethod': refundMethod.trim(),
+      'refundAccountNumber': refundAccountNumber.trim(),
+      'refundAccountName': refundAccountName.trim(),
+      'refundReferenceId': refundRefId,
+    });
+
+    return refundRefId;
+  }
+
+  /// Membatalkan booking konsultasi (sederhana)
   Future<void> cancelBooking(String bookingId) async {
     await _db.collection('consultation_bookings').doc(bookingId).update({
       'status': 'cancelled',

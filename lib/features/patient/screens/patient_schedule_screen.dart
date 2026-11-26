@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../../core/services/consultation_booking_service.dart';
 import '../../../models/app_user.dart';
 import '../models/consultation_booking_model.dart';
+import '../widgets/cancel_booking_refund_sheet.dart';
 import 'live_chat_screen.dart';
 import 'consultation_list_screen.dart';
 
@@ -423,10 +424,29 @@ class _PatientScheduleScreenState extends State<PatientScheduleScreen> {
                     : null,
                 builder: (context, snapshot) {
                   final liveBooking = snapshot.data;
-                  final doctorStatusText = liveBooking != null &&
-                          liveBooking.status == 'in_progress'
-                      ? 'Dokter siap'
-                      : (isUnlocked ? 'Sesi aktif' : 'Menunggu dokter');
+                  final isCancelled = liveBooking?.status == 'cancelled';
+                  final doctorStatusText = isCancelled
+                      ? 'Dibatalkan'
+                      : (liveBooking != null &&
+                              liveBooking.status == 'in_progress'
+                          ? 'Dokter siap'
+                          : (isUnlocked ? 'Sesi aktif' : 'Menunggu dokter'));
+
+                  final bookingForRefund = liveBooking ??
+                      ConsultationBookingModel(
+                        id: widget.bookingId ?? '',
+                        doctorId: widget.doctorId,
+                        doctorName: widget.doctorName,
+                        doctorSpecialty: widget.specialty,
+                        patientId: '',
+                        patientName: 'Pasien',
+                        date: widget.dateText,
+                        dateKey: widget.dateKey,
+                        timeSlot: widget.timeSlot,
+                        complaint: widget.complaint,
+                        transactionId: widget.transactionId,
+                        totalAmount: widget.totalAmount,
+                      );
 
                   return Container(
                     width: double.infinity,
@@ -445,7 +465,7 @@ class _PatientScheduleScreenState extends State<PatientScheduleScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Baris 1: Info Dokter + Badge "Menunggu dokter"
+                        // Baris 1: Info Dokter + Badge Status
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
@@ -494,29 +514,35 @@ class _PatientScheduleScreenState extends State<PatientScheduleScreen> {
                               ),
                             ),
 
-                            // Badge Status Dokter (Kuning Amber)
+                            // Badge Status Dokter / Pembatalan
                             Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 10,
                                 vertical: 5,
                               ),
                               decoration: BoxDecoration(
-                                color: isUnlocked
-                                    ? const Color(0xFFD4F7E7)
-                                    : const Color(0xFFFFF3D6),
+                                color: isCancelled
+                                    ? const Color(0xFFFFEBEE)
+                                    : (isUnlocked
+                                        ? const Color(0xFFD4F7E7)
+                                        : const Color(0xFFFFF3D6)),
                                 borderRadius: BorderRadius.circular(12),
                               ),
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Icon(
-                                    isUnlocked
-                                        ? Icons.check_circle_rounded
-                                        : Icons.access_time_rounded,
+                                    isCancelled
+                                        ? Icons.cancel_rounded
+                                        : (isUnlocked
+                                            ? Icons.check_circle_rounded
+                                            : Icons.access_time_rounded),
                                     size: 13,
-                                    color: isUnlocked
-                                        ? const Color(0xFF00875A)
-                                        : const Color(0xFFB5701B),
+                                    color: isCancelled
+                                        ? const Color(0xFFC62828)
+                                        : (isUnlocked
+                                            ? const Color(0xFF00875A)
+                                            : const Color(0xFFB5701B)),
                                   ),
                                   const SizedBox(width: 4),
                                   Text(
@@ -524,9 +550,11 @@ class _PatientScheduleScreenState extends State<PatientScheduleScreen> {
                                     style: GoogleFonts.poppins(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w700,
-                                      color: isUnlocked
-                                        ? const Color(0xFF00875A)
-                                        : const Color(0xFFB5701B),
+                                      color: isCancelled
+                                          ? const Color(0xFFC62828)
+                                          : (isUnlocked
+                                              ? const Color(0xFF00875A)
+                                              : const Color(0xFFB5701B)),
                                     ),
                                   ),
                                 ],
@@ -576,7 +604,7 @@ class _PatientScheduleScreenState extends State<PatientScheduleScreen> {
                           ),
                         ),
 
-                        // Baris 3: Pembayaran "✓ Lunas"
+                        // Baris 3: Pembayaran "✓ Lunas" atau Status Refund
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
@@ -594,24 +622,36 @@ class _PatientScheduleScreenState extends State<PatientScheduleScreen> {
                                 vertical: 4,
                               ),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFD4F7E7),
+                                color: isCancelled
+                                    ? const Color(0xFFFFF8E1)
+                                    : const Color(0xFFD4F7E7),
                                 borderRadius: BorderRadius.circular(12),
                               ),
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  const Icon(
-                                    Icons.check_rounded,
+                                  Icon(
+                                    isCancelled
+                                        ? Icons.currency_exchange_rounded
+                                        : Icons.check_rounded,
                                     size: 14,
-                                    color: Color(0xFF00875A),
+                                    color: isCancelled
+                                        ? const Color(0xFFE65100)
+                                        : const Color(0xFF00875A),
                                   ),
                                   const SizedBox(width: 4),
                                   Text(
-                                    'Lunas',
+                                    isCancelled
+                                        ? (liveBooking?.refundStatus == 'completed'
+                                            ? 'Dana Dikembalikan'
+                                            : 'Refund Diproses')
+                                        : 'Lunas',
                                     style: GoogleFonts.poppins(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w700,
-                                      color: const Color(0xFF00875A),
+                                      color: isCancelled
+                                          ? const Color(0xFFE65100)
+                                          : const Color(0xFF00875A),
                                     ),
                                   ),
                                 ],
@@ -622,13 +662,111 @@ class _PatientScheduleScreenState extends State<PatientScheduleScreen> {
 
                         const SizedBox(height: 16),
 
-                        // Section Hitung Mundur Real-time menuju jadwal booking
-                        _buildCountdownWidget(isUnlocked),
+                        if (isCancelled) ...[
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFF8E1),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: const Color(0xFFFFE082)),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Booking Dibatalkan & Pengembalian Dana',
+                                  style: GoogleFonts.poppins(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFFE65100),
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Dana sebesar ${formatRupiah(liveBooking?.refundAmount ?? widget.totalAmount)} sedang diproses ke ${liveBooking?.refundMethod ?? 'rekening tujuan Anda'} (estimasi 1–3 hari kerja).',
+                                  style: GoogleFonts.poppins(
+                                    fontSize: 11.5,
+                                    color: const Color(0xFF6D4C41),
+                                    height: 1.4,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          SizedBox(
+                            width: double.infinity,
+                            child: ElevatedButton.icon(
+                              onPressed: () => showRefundDetailSheet(context, bookingForRefund),
+                              icon: const Icon(Icons.receipt_long_rounded, size: 17),
+                              label: Text(
+                                'Lihat Detail Pengembalian Dana',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: _headerPink,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(vertical: 12),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                elevation: 0,
+                              ),
+                            ),
+                          ),
+                        ] else ...[
+                          // Section Hitung Mundur Real-time menuju jadwal booking
+                          _buildCountdownWidget(isUnlocked),
 
-                        const SizedBox(height: 18),
+                          const SizedBox(height: 18),
 
-                        // Baris 4: Tombol Mulai Konsultasi (Terkunci vs Aktif Real-time)
-                        _buildConsultationActionButton(isUnlocked),
+                          // Baris 4: Tombol Mulai Konsultasi (Terkunci vs Aktif Real-time)
+                          _buildConsultationActionButton(isUnlocked),
+
+                          // Tombol Pembatalan Booking & Pengembalian Dana (saat jadwal belum mulai)
+                          if (!isUnlocked &&
+                              widget.bookingId != null &&
+                              widget.bookingId!.isNotEmpty) ...[
+                            const SizedBox(height: 10),
+                            SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton.icon(
+                                onPressed: () => showCancelBookingRefundSheet(
+                                  context,
+                                  bookingForRefund,
+                                ),
+                                icon: const Icon(
+                                  Icons.cancel_outlined,
+                                  size: 16,
+                                  color: Color(0xFFD32F2F),
+                                ),
+                                label: Text(
+                                  'Batalkan Booking & Ajukan Refund',
+                                  style: GoogleFonts.poppins(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: const Color(0xFFD32F2F),
+                                  ),
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  backgroundColor: const Color(0xFFFFF5F5),
+                                  side: const BorderSide(
+                                    color: Color(0xFFEF9A9A),
+                                    width: 1,
+                                  ),
+                                  padding: const EdgeInsets.symmetric(vertical: 11),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ],
                     ),
                   );

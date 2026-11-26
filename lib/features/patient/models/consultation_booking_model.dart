@@ -18,6 +18,15 @@ class ConsultationBookingModel {
   final String? paymentMethod;
   final int? totalAmount;
   final bool isDoctorRead;
+  // Data pembatalan & pengembalian dana (refund)
+  final String? cancelReason;
+  final DateTime? cancelledAt;
+  final String? refundStatus; // 'none', 'processing', 'completed'
+  final int? refundAmount;
+  final String? refundMethod;
+  final String? refundAccountNumber;
+  final String? refundAccountName;
+  final String? refundReferenceId;
 
   const ConsultationBookingModel({
     required this.id,
@@ -36,6 +45,14 @@ class ConsultationBookingModel {
     this.paymentMethod,
     this.totalAmount,
     this.isDoctorRead = false,
+    this.cancelReason,
+    this.cancelledAt,
+    this.refundStatus,
+    this.refundAmount,
+    this.refundMethod,
+    this.refundAccountNumber,
+    this.refundAccountName,
+    this.refundReferenceId,
   });
 
   ConsultationBookingModel copyWith({
@@ -55,6 +72,14 @@ class ConsultationBookingModel {
     String? paymentMethod,
     int? totalAmount,
     bool? isDoctorRead,
+    String? cancelReason,
+    DateTime? cancelledAt,
+    String? refundStatus,
+    int? refundAmount,
+    String? refundMethod,
+    String? refundAccountNumber,
+    String? refundAccountName,
+    String? refundReferenceId,
   }) {
     return ConsultationBookingModel(
       id: id ?? this.id,
@@ -73,6 +98,14 @@ class ConsultationBookingModel {
       paymentMethod: paymentMethod ?? this.paymentMethod,
       totalAmount: totalAmount ?? this.totalAmount,
       isDoctorRead: isDoctorRead ?? this.isDoctorRead,
+      cancelReason: cancelReason ?? this.cancelReason,
+      cancelledAt: cancelledAt ?? this.cancelledAt,
+      refundStatus: refundStatus ?? this.refundStatus,
+      refundAmount: refundAmount ?? this.refundAmount,
+      refundMethod: refundMethod ?? this.refundMethod,
+      refundAccountNumber: refundAccountNumber ?? this.refundAccountNumber,
+      refundAccountName: refundAccountName ?? this.refundAccountName,
+      refundReferenceId: refundReferenceId ?? this.refundReferenceId,
     );
   }
 
@@ -93,6 +126,14 @@ class ConsultationBookingModel {
       if (transactionId != null) 'transactionId': transactionId,
       if (paymentMethod != null) 'paymentMethod': paymentMethod,
       if (totalAmount != null) 'totalAmount': totalAmount,
+      if (cancelReason != null) 'cancelReason': cancelReason,
+      if (cancelledAt != null) 'cancelledAt': Timestamp.fromDate(cancelledAt!),
+      if (refundStatus != null) 'refundStatus': refundStatus,
+      if (refundAmount != null) 'refundAmount': refundAmount,
+      if (refundMethod != null) 'refundMethod': refundMethod,
+      if (refundAccountNumber != null) 'refundAccountNumber': refundAccountNumber,
+      if (refundAccountName != null) 'refundAccountName': refundAccountName,
+      if (refundReferenceId != null) 'refundReferenceId': refundReferenceId,
       'createdAt': createdAt != null
           ? Timestamp.fromDate(createdAt!)
           : FieldValue.serverTimestamp(),
@@ -105,6 +146,13 @@ class ConsultationBookingModel {
       parsedCreatedAt = (map['createdAt'] as Timestamp).toDate();
     } else if (map['createdAt'] is String) {
       parsedCreatedAt = DateTime.tryParse(map['createdAt']);
+    }
+
+    DateTime? parsedCancelledAt;
+    if (map['cancelledAt'] is Timestamp) {
+      parsedCancelledAt = (map['cancelledAt'] as Timestamp).toDate();
+    } else if (map['cancelledAt'] is String) {
+      parsedCancelledAt = DateTime.tryParse(map['cancelledAt']);
     }
 
     return ConsultationBookingModel(
@@ -124,6 +172,14 @@ class ConsultationBookingModel {
       paymentMethod: map['paymentMethod']?.toString(),
       totalAmount: map['totalAmount'] is num ? (map['totalAmount'] as num).toInt() : null,
       isDoctorRead: map['isDoctorRead'] == true,
+      cancelReason: map['cancelReason']?.toString(),
+      cancelledAt: parsedCancelledAt,
+      refundStatus: map['refundStatus']?.toString(),
+      refundAmount: map['refundAmount'] is num ? (map['refundAmount'] as num).toInt() : null,
+      refundMethod: map['refundMethod']?.toString(),
+      refundAccountNumber: map['refundAccountNumber']?.toString(),
+      refundAccountName: map['refundAccountName']?.toString(),
+      refundReferenceId: map['refundReferenceId']?.toString(),
     );
   }
 

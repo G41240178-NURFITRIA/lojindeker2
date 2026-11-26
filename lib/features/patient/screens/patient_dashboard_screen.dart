@@ -24,6 +24,7 @@ import 'medication_reminder_screen.dart';
 import 'riwayat_risiko_screen.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../models/consultation_booking_model.dart';
+import '../widgets/cancel_booking_refund_sheet.dart';
 
 class PatientDashboardScreen extends StatefulWidget {
   final String patientName;
@@ -3163,6 +3164,37 @@ class _BookingHistoryCardItemState extends State<_BookingHistoryCardItem> {
                         ),
                       ),
                     ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () => showCancelBookingRefundSheet(context, b),
+                        icon: const Icon(
+                          Icons.cancel_outlined,
+                          size: 16,
+                          color: Color(0xFFD32F2F),
+                        ),
+                        label: Text(
+                          'Batalkan Booking & Ajukan Refund',
+                          style: GoogleFonts.poppins(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFFD32F2F),
+                          ),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          backgroundColor: const Color(0xFFFFF5F5),
+                          side: const BorderSide(
+                            color: Color(0xFFEF9A9A),
+                            width: 1,
+                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 9),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                    ),
                   ] else ...[
                     // Waktu Konsultasi Tiba (Buka Chat Normal)
                     SizedBox(
@@ -3189,6 +3221,86 @@ class _BookingHistoryCardItemState extends State<_BookingHistoryCardItem> {
                       ),
                     ),
                   ],
+                ] else if (b.status == 'cancelled') ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(11),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF8E1),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFFFE082)),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          b.refundStatus == 'completed'
+                              ? Icons.check_circle_rounded
+                              : Icons.currency_exchange_rounded,
+                          size: 18,
+                          color: b.refundStatus == 'completed'
+                              ? const Color(0xFF2E7D32)
+                              : const Color(0xFFE65100),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                b.refundStatus == 'completed'
+                                    ? 'Dana Dikembalikan (${formatRupiah(b.refundAmount ?? b.totalAmount ?? 0)})'
+                                    : 'Refund Sedang Diproses (${formatRupiah(b.refundAmount ?? b.totalAmount ?? 0)})',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: b.refundStatus == 'completed'
+                                      ? const Color(0xFF2E7D32)
+                                      : const Color(0xFFE65100),
+                                ),
+                              ),
+                              if (b.refundMethod != null && b.refundMethod!.isNotEmpty)
+                                Text(
+                                  'Tujuan: ${b.refundMethod}${b.refundReferenceId != null ? ' • ${b.refundReferenceId}' : ''}',
+                                  style: GoogleFonts.poppins(
+                                    fontSize: 10.5,
+                                    color: const Color(0xFF6D4C41),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () => showRefundDetailSheet(context, b),
+                      icon: const Icon(
+                        Icons.receipt_long_rounded,
+                        size: 15,
+                        color: Color(0xFFD81B60),
+                      ),
+                      label: Text(
+                        'Lihat Detail Pengembalian Dana',
+                        style: GoogleFonts.poppins(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFFD81B60),
+                        ),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor: const Color(0xFFFFF4F7),
+                        side: const BorderSide(color: Color(0xFFF8BBD0)),
+                        padding: const EdgeInsets.symmetric(vertical: 8.5),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                  ),
                 ] else if (b.status == 'completed') ...[
                   const SizedBox(height: 14),
                   SizedBox(
