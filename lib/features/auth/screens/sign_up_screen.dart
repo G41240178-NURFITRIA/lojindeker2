@@ -22,6 +22,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
   final TextEditingController _mobileController = TextEditingController();
 
   DateTime? _selectedDob;
+  String? _selectedGender; // 'male' | 'female'
   bool _isLoading = false;
 
   @override
@@ -123,6 +124,19 @@ class _SignUpScreenState extends State<SignUpScreen> {
       return;
     }
 
+    if (_selectedGender == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Silakan pilih jenis kelamin Anda.',
+            style: GoogleFonts.poppins(),
+          ),
+          backgroundColor: const Color(0xFFB51419),
+        ),
+      );
+      return;
+    }
+
     final dob = _formatStorage(_selectedDob!);
 
     setState(() => _isLoading = true);
@@ -135,14 +149,19 @@ class _SignUpScreenState extends State<SignUpScreen> {
         password: password,
         phoneNumber: mobile,
         dob: dob,
+        gender: _selectedGender!,
       );
 
       if (!mounted) return;
 
+      final successMsg = appUser.isSatuSehatConnected
+          ? 'Pendaftaran berhasil! Selamat datang, ${appUser.fullName} (IHS SATUSEHAT: ${appUser.satusehatIhsNumber}).'
+          : 'Pendaftaran berhasil! Selamat datang, ${appUser.fullName}.';
+
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Pendaftaran berhasil! Selamat datang, ${appUser.fullName}.',
+            successMsg,
             style: GoogleFonts.poppins(),
           ),
           backgroundColor: const Color(0xFF2E7D32),
@@ -319,6 +338,38 @@ class _SignUpScreenState extends State<SignUpScreen> {
               ),
               // ──────────────────────────────────────────────────────
 
+              const SizedBox(height: 14),
+
+              // ─── Jenis Kelamin ─────────────────────────────────────
+              Text(
+                'Jenis Kelamin',
+                style: GoogleFonts.poppins(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: const Color(0xFF333333),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: _buildGenderOption(
+                      value: 'male',
+                      label: 'Laki-laki',
+                      icon: Icons.male_rounded,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _buildGenderOption(
+                      value: 'female',
+                      label: 'Perempuan',
+                      icon: Icons.female_rounded,
+                    ),
+                  ),
+                ],
+              ),
+
               const SizedBox(height: 18),
 
               // Terms & Privacy
@@ -374,4 +425,52 @@ class _SignUpScreenState extends State<SignUpScreen> {
     ),
   );
 }
+
+  Widget _buildGenderOption({
+    required String value,
+    required String label,
+    required IconData icon,
+  }) {
+    final isSelected = _selectedGender == value;
+    return GestureDetector(
+      onTap: () => setState(() => _selectedGender = value),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        decoration: BoxDecoration(
+          color: isSelected ? const Color(0xFFFCE4EC) : const Color(0xFFFFF0F0),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: isSelected
+                ? const Color(0xFFB51419)
+                : const Color(0xFFE8E8E8),
+            width: isSelected ? 1.5 : 1.2,
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 19,
+              color: isSelected
+                  ? const Color(0xFFB51419)
+                  : const Color(0xFF9E9E9E),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: GoogleFonts.poppins(
+                fontSize: 13,
+                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                color: isSelected
+                    ? const Color(0xFFB51419)
+                    : const Color(0xFF555555),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

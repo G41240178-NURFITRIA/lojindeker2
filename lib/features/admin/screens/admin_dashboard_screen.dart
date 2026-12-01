@@ -15,6 +15,7 @@ import '../../patient/screens/patient_profile_screen.dart';
 import '../../patient/screens/riwayat_risiko_screen.dart';
 import 'add_doctor_screen.dart';
 import 'manage_admins_screen.dart';
+import '../widgets/admin_satusehat_check_sheet.dart';
 
 class AdminDashboardScreen extends StatefulWidget {
   const AdminDashboardScreen({super.key});
@@ -1437,6 +1438,48 @@ class _KelolaPenggunaModalContentState extends State<_KelolaPenggunaModalContent
                         ],
                       ),
                     ],
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: patient.isSatuSehatConnected
+                            ? const Color(0xFFE0F2F1)
+                            : const Color(0xFFF5F5F5),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: patient.isSatuSehatConnected
+                              ? const Color(0xFF00897B).withValues(alpha: 0.4)
+                              : Colors.grey.shade300,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            patient.isSatuSehatConnected
+                                ? Icons.verified_rounded
+                                : Icons.sync_problem_rounded,
+                            size: 12,
+                            color: patient.isSatuSehatConnected
+                                ? const Color(0xFF00695C)
+                                : const Color(0xFF757575),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            patient.isSatuSehatConnected
+                                ? 'SATUSEHAT • ${patient.satusehatIhsNumber}'
+                                : 'Belum Sinkron SATUSEHAT',
+                            style: GoogleFonts.poppins(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: patient.isSatuSehatConnected
+                                  ? const Color(0xFF00695C)
+                                  : const Color(0xFF757575),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -1447,9 +1490,33 @@ class _KelolaPenggunaModalContentState extends State<_KelolaPenggunaModalContent
           const SizedBox(height: 8),
 
           // Action buttons for each patient
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 6,
+            runSpacing: 6,
             children: [
+              // Cek SATUSEHAT (GET /Patient)
+              OutlinedButton.icon(
+                onPressed: () => AdminSatuSehatCheckSheet.show(context, patient),
+                icon: const Icon(Icons.health_and_safety_outlined,
+                    size: 15, color: Color(0xFF00695C)),
+                label: Text(
+                  'Cek SATUSEHAT',
+                  style: GoogleFonts.poppins(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: const Color(0xFF00695C),
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  side: const BorderSide(color: Color(0xFF00897B)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+
               // Reset Password Button
               TextButton.icon(
                 onPressed: () async {
@@ -1485,7 +1552,6 @@ class _KelolaPenggunaModalContentState extends State<_KelolaPenggunaModalContent
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 ),
               ),
-              const SizedBox(width: 6),
 
               // Tombol Hapus Akun
               OutlinedButton.icon(

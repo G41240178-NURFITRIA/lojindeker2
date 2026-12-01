@@ -59,6 +59,16 @@ class AppUser {
   final String? schedule;
   final String? photoUrl;
 
+  // Integrasi SATUSEHAT Kemenkes (tanpa NIK — via nama, tanggal lahir, gender)
+  final String? gender; // 'male' | 'female'
+  final String? satusehatIhsNumber;
+  final String? satusehatName;
+  final String? satusehatMode; // 'live' | 'simulation'
+  final DateTime? satusehatSyncedAt;
+
+  bool get isSatuSehatConnected =>
+      (satusehatIhsNumber ?? '').trim().isNotEmpty;
+
   const AppUser({
     required this.uid,
     required this.fullName,
@@ -71,6 +81,11 @@ class AppUser {
     this.isActive = true,
     this.schedule,
     this.photoUrl,
+    this.gender,
+    this.satusehatIhsNumber,
+    this.satusehatName,
+    this.satusehatMode,
+    this.satusehatSyncedAt,
   });
 
   factory AppUser.fromMap(Map<String, dynamic> map, String uid) {
@@ -86,6 +101,11 @@ class AppUser {
       isActive: (map['isActive'] as bool?) ?? true,
       schedule: (map['schedule'] as String?) ?? 'Senin - Jumat (09:00 - 17:00)',
       photoUrl: map['photoUrl'] as String?,
+      gender: map['gender'] as String?,
+      satusehatIhsNumber: map['satusehatIhsNumber'] as String?,
+      satusehatName: map['satusehatName'] as String?,
+      satusehatMode: map['satusehatMode'] as String?,
+      satusehatSyncedAt: tsToDateTime(map['satusehatSyncedAt']),
     );
   }
 
@@ -99,6 +119,15 @@ class AppUser {
       'dob': dob,
       'role': role.firestoreValue,
       if (photoUrl != null && photoUrl!.isNotEmpty) 'photoUrl': photoUrl,
+      if (gender != null && gender!.isNotEmpty) 'gender': gender,
+      if (satusehatIhsNumber != null && satusehatIhsNumber!.isNotEmpty)
+        'satusehatIhsNumber': satusehatIhsNumber,
+      if (satusehatName != null && satusehatName!.isNotEmpty)
+        'satusehatName': satusehatName,
+      if (satusehatMode != null && satusehatMode!.isNotEmpty)
+        'satusehatMode': satusehatMode,
+      if (satusehatSyncedAt != null)
+        'satusehatSyncedAt': Timestamp.fromDate(satusehatSyncedAt!),
       if (role == AppRole.doctor) ...{
         'specialization': specialization ?? '',
         'isActive': isActive,
@@ -127,6 +156,11 @@ class AppUser {
     bool? isActive,
     String? schedule,
     String? photoUrl,
+    String? gender,
+    String? satusehatIhsNumber,
+    String? satusehatName,
+    String? satusehatMode,
+    DateTime? satusehatSyncedAt,
   }) {
     return AppUser(
       uid: uid,
@@ -140,6 +174,11 @@ class AppUser {
       isActive: isActive ?? this.isActive,
       schedule: schedule ?? this.schedule,
       photoUrl: photoUrl ?? this.photoUrl,
+      gender: gender ?? this.gender,
+      satusehatIhsNumber: satusehatIhsNumber ?? this.satusehatIhsNumber,
+      satusehatName: satusehatName ?? this.satusehatName,
+      satusehatMode: satusehatMode ?? this.satusehatMode,
+      satusehatSyncedAt: satusehatSyncedAt ?? this.satusehatSyncedAt,
     );
   }
 }

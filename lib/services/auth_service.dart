@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/app_user.dart';
 import '../core/services/admin_activity_service.dart';
+import '../core/services/satusehat_service.dart';
 import '../core/services/session_service.dart';
 import 'user_repository.dart';
 
@@ -139,6 +140,7 @@ class AuthService {
     required String password,
     required String phoneNumber,
     required String dob,
+    String gender = 'female',
   }) async {
     // ── Validasi ──────────────────────────────────────────────────
     final usernameClean = username.trim().toLowerCase();
@@ -235,7 +237,10 @@ class AuthService {
       // UID baru sebelum WriteBatch dieksekusi (mencegah permission-denied).
       try { await firebaseUser.getIdToken(true); } catch (_) {}
 
-      final appUser = AppUser(
+      final normalizedGender =
+          SatuSehatService.normalizeGender(gender) ?? 'female';
+
+      AppUser appUser = AppUser(
         uid: firebaseUser.uid,
         fullName: fullNameClean,
         username: usernameClean,
@@ -243,6 +248,7 @@ class AuthService {
         phoneNumber: phoneClean,
         dob: dobClean,
         role: AppRole.pasien,
+        gender: normalizedGender,
       );
 
       // ── WriteBatch ke Firestore ───────────────────────────────
@@ -254,6 +260,38 @@ class AuthService {
       debugPrint(
         '✅ [AuthService] Pasien terdaftar: ${appUser.uid}',
       );
+
+      // ── Otomatis POST /Patient ke SATUSEHAT Kemenkes (tanpa NIK) ──
+      // Non-blocking terhadap keberhasilan registrasi: jika SATUSEHAT/proxy
+      // sedang tidak tersedia, akun D-Care tetap berhasil dibuat.
+      try {
+        final ssResult =
+            await SatuSehatService.instance.createPatientInSatuSehat(
+          name: fullNameClean,
+          birthDate: dobClean,
+          gender: normalizedGender,
+          phoneNumber: phoneClean,
+          email: emailClean,
+        );
+        await SatuSehatService.instance.savePatientLinkForUid(
+          uid: firebaseUser.uid,
+          patient: ssResult.patient,
+          updateLocalNotifier: true,
+        );
+        appUser = appUser.copyWith(
+          satusehatIhsNumber: ssResult.ihsNumber,
+          satusehatName: ssResult.patient.name,
+          satusehatMode: ssResult.patient.sourceMode,
+          satusehatSyncedAt: ssResult.createdAt,
+        );
+        debugPrint(
+          '✅ [AuthService] Otomatis terdaftar di SATUSEHAT (IHS: ${ssResult.ihsNumber})',
+        );
+      } catch (e) {
+        debugPrint(
+          '⚠️ [AuthService] Auto-POST SATUSEHAT dilewati (akun tetap terbuat): $e',
+        );
+      }
 
       // Catat aktivitas pendaftaran pasien baru ke log admin
       AdminActivityService.instance.logPasienBaru(

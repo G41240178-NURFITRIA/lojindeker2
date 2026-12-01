@@ -9,6 +9,8 @@ import '../../../core/widgets/in_app_camera_screen.dart';
 import 'edit_profile_screen.dart';
 import 'account_settings_screen.dart';
 import 'consultation_list_screen.dart';
+import '../../../core/services/satusehat_service.dart';
+import '../../../models/satusehat_patient.dart';
 import '../../../services/auth_service.dart';
 import '../../auth/screens/landing_screen.dart';
 
@@ -49,6 +51,7 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
   void initState() {
     super.initState();
     _currentName = widget.patientName;
+    SatuSehatService.instance.loadPatientLink();
   }
 
   @override
@@ -655,7 +658,49 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                 color: const Color(0xFF141414),
               ),
             ),
-            const SizedBox(height: 28),
+            ValueListenableBuilder<SatuSehatLinkStatus?>(
+              valueListenable: SatuSehatService.instance.linkStatusNotifier,
+              builder: (context, linkStatus, _) {
+                if (linkStatus == null || !linkStatus.isConnected) {
+                  return const SizedBox(height: 28);
+                }
+                return Padding(
+                  padding: const EdgeInsets.only(top: 8, bottom: 22),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE0F2F1),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: const Color(0xFF00897B).withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.verified_rounded,
+                          size: 14,
+                          color: Color(0xFF00695C),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          'Terdaftar SATUSEHAT • ${linkStatus.ihsNumber}',
+                          style: GoogleFonts.poppins(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFF00695C),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
 
             // 1. Profile (Edit Profile)
             _buildMenuItem(
@@ -732,6 +777,10 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
     required IconData icon,
     required String title,
     required VoidCallback onTap,
+    String? subtitle,
+    Color? iconColor,
+    Color? iconBgColor,
+    Widget? trailingBadge,
   }) {
     return Material(
       color: Colors.white,
@@ -760,23 +809,40 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
               Container(
                 width: 38,
                 height: 38,
-                decoration: const BoxDecoration(
-                  color: Color(0xFFFCE4EC),
+                decoration: BoxDecoration(
+                  color: iconBgColor ?? const Color(0xFFFCE4EC),
                   shape: BoxShape.circle,
                 ),
-                child: Icon(icon, color: _darkRose, size: 20),
+                child: Icon(icon, color: iconColor ?? _darkRose, size: 20),
               ),
               const SizedBox(width: 14),
               Expanded(
-                child: Text(
-                  title,
-                  style: GoogleFonts.poppins(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: const Color(0xFF222222),
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: GoogleFonts.poppins(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFF222222),
+                      ),
+                    ),
+                    if (subtitle != null && subtitle.isNotEmpty)
+                      Text(
+                        subtitle,
+                        style: GoogleFonts.poppins(
+                          fontSize: 11,
+                          color: const Color(0xFF6B7280),
+                        ),
+                      ),
+                  ],
                 ),
               ),
+              if (trailingBadge != null) ...[
+                trailingBadge,
+                const SizedBox(width: 6),
+              ],
               const Icon(
                 Icons.chevron_right_rounded,
                 color: _darkRose,
