@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:android_intent_plus/android_intent.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:timezone/data/latest_all.dart' as tz;
@@ -20,6 +21,10 @@ class NotificationService {
 
   Future<void> init() async {
     if (_isInitialized) return;
+    if (kIsWeb) {
+      _isInitialized = true;
+      return;
+    }
 
     try {
       tz.initializeTimeZones();
@@ -110,6 +115,7 @@ class NotificationService {
 
   /// Minta izin notifikasi secara eksplisit pada Android 13+ (POST_NOTIFICATIONS)
   Future<bool?> requestPermission() async {
+    if (kIsWeb) return false;
     await init();
     if (Platform.isAndroid) {
       final androidImpl = _plugin
@@ -149,6 +155,7 @@ class NotificationService {
     required String dosage,
     required String timeStr,
   }) async {
+    if (kIsWeb) return;
     await init();
 
     try {
@@ -226,6 +233,7 @@ class NotificationService {
   }
 
   Future<void> cancelReminderNotification(int id) async {
+    if (kIsWeb) return;
     await init();
     try {
       // v22: cancel() â€” named parameter `id:`
@@ -234,6 +242,7 @@ class NotificationService {
   }
 
   Future<void> cancelAllReminderNotifications() async {
+    if (kIsWeb) return;
     await init();
     try {
       await _plugin.cancelAll();
@@ -250,6 +259,7 @@ class NotificationService {
     required String dosage,
     required String time,
   }) async {
+    if (kIsWeb) return;
     await init();
 
     const AndroidNotificationDetails androidDetails =
@@ -289,6 +299,7 @@ class NotificationService {
     required String title,
     required String body,
   }) async {
+    if (kIsWeb) return;
     await init();
 
     const AndroidNotificationDetails androidDetails =
@@ -325,6 +336,7 @@ class NotificationService {
     required String message,
     String? payload,
   }) async {
+    if (kIsWeb) return;
     await init();
 
     final String cleanSender =
@@ -432,7 +444,7 @@ class NotificationService {
     required String schedule,
     required String timeStr,
   }) async {
-    if (!Platform.isAndroid) return;
+    if (kIsWeb || !Platform.isAndroid) return;
 
     try {
       // Bersihkan dan ambil jam & menit (mendukung format "08:00" maupun "08.00")
@@ -472,7 +484,7 @@ class NotificationService {
   /// Android tidak mendukung cancel alarm via intent, jadi cukup tampilkan
   /// daftar alarm agar user bisa hapus manual.
   static Future<void> openNativeAlarmList() async {
-    if (!Platform.isAndroid) return;
+    if (kIsWeb || !Platform.isAndroid) return;
     try {
       const AndroidIntent intent = AndroidIntent(
         action: 'android.intent.action.SHOW_ALARMS',
