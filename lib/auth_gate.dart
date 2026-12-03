@@ -76,12 +76,17 @@ class _AuthGateState extends State<AuthGate> {
     }
 
     return ValueListenableBuilder<bool>(
-      valueListenable: AuthService.instance.isRegisteringNotifier,
-      builder: (context, isRegistering, _) {
-        // Saat proses pendaftaran (signUpPatient) sedang berjalan, jangan
-        // mengecek Firestore atau memanggil signOut() secara prematur.
-        if (isRegistering) {
-          return const LandingScreen();
+      valueListenable: AuthService.instance.isSigningUpNotifier,
+      builder: (context, isSigningUp, _) {
+        if (isSigningUp) {
+          return const Scaffold(
+            backgroundColor: Color(0xFFFAF1F1),
+            body: Center(
+              child: CircularProgressIndicator(
+                valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFBA171E)),
+              ),
+            ),
+          );
         }
 
         return StreamBuilder<User?>(
@@ -106,6 +111,19 @@ class _AuthGateState extends State<AuthGate> {
               return const LandingScreen();
             }
 
+            // Jangan jalankan findByUid / auto-signOut saat registrasi pasien baru
+            // sedang menulis dokumen Firestore.
+            if (AuthService.instance.isSigningUp) {
+              return const Scaffold(
+                backgroundColor: Color(0xFFFAF1F1),
+                body: Center(
+                  child: CircularProgressIndicator(
+                    valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFBA171E)),
+                  ),
+                ),
+              );
+            }
+
             // Pengguna terautentikasi di Auth, muat data profil & role dari Firestore
             return FutureBuilder<AppUser?>(
               future: UserRepository.instance.findByUid(user.uid),
@@ -125,14 +143,21 @@ class _AuthGateState extends State<AuthGate> {
 
                 // Jika UID tidak ditemukan di admins, doctors, maupun users
                 if (appUser == null) {
-                  if (AuthService.instance.isRegisteringNotifier.value) {
-                    return const LandingScreen();
+                  if (AuthService.instance.isSigningUp) {
+                    return const Scaffold(
+                      backgroundColor: Color(0xFFFAF1F1),
+                      body: Center(
+                        child: CircularProgressIndicator(
+                          valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFBA171E)),
+                        ),
+                      ),
+                    );
                   }
                   PatientChatNotificationService.instance.stopListening();
                   DoctorChatNotificationService.instance.stopListening();
                   // Sign out agar tidak tersangkut
                   WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (AuthService.instance.isRegisteringNotifier.value) return;
+                    if (AuthService.instance.isSigningUp) return;
                     AuthService.instance.signOut();
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
