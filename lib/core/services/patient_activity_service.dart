@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import '../../features/patient/models/medication_reminder_model.dart';
 import '../../features/patient/models/risk_assessment_model.dart';
 import 'admin_activity_service.dart';
@@ -199,6 +200,7 @@ class PatientActivityService {
   final ValueNotifier<List<MedicationReminder>> remindersNotifier = ValueNotifier<List<MedicationReminder>>([]);
 
   bool _isInitialized = false;
+  String? _loadedUid;
 
   void _initDefaultData() {
     if (_isInitialized) return;
@@ -207,10 +209,46 @@ class PatientActivityService {
     loadUserDataFromFirestore();
   }
 
+  /// Bersihkan seluruh cache lokal aktivitas pasien (dipanggil saat logout / ganti akun / daftar akun baru)
+  void resetLocalData() {
+    _loadedUid = null;
+    dummyRiskAssessments.clear();
+    void applyReset() {
+      if (latestRiskNotifier.value != null) {
+        latestRiskNotifier.value = null;
+      }
+      if (riskHistoryNotifier.value.isNotEmpty) {
+        riskHistoryNotifier.value = const [];
+      }
+      if (latestConsultationNotifier.value != null) {
+        latestConsultationNotifier.value = null;
+      }
+      if (remindersNotifier.value.isNotEmpty) {
+        remindersNotifier.value = const [];
+      }
+    }
+
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => applyReset());
+    } else {
+      applyReset();
+    }
+  }
+
   /// Memuat data pengguna dari Firestore jika telah login
   Future<void> loadUserDataFromFirestore() async {
     final user = AuthService.instance.currentUser;
-    if (user == null) return;
+    if (user == null) {
+      resetLocalData();
+      return;
+    }
+
+    // Jika berganti akun / baru daftar akun baru, bersihkan dulu cache akun sebelumnya
+    if (_loadedUid != user.uid) {
+      resetLocalData();
+      _loadedUid = user.uid;
+    }
 
     try {
       final userDoc = await FirebaseFirestore.instance.collection('users').doc(user.uid).get();
@@ -234,10 +272,13 @@ class PatientActivityService {
             scoreDescription: 'Skor Risiko: $score%',
             recommendation: data['latestRiskRecommendation']?.toString() ?? 'Pola hidup sehat',
           );
+        } else {
+          latestRiskNotifier.value = null;
         }
 
         // 2. Cek latest consultation
-        if (data['latestDoctorName'] != null) {
+        if (data['latestDoctorName'] != null &&
+            data['latestDoctorName'].toString().trim().isNotEmpty) {
           latestConsultationNotifier.value = PatientConsultationActivity(
             doctorName: data['latestDoctorName'].toString(),
             specialty: data['latestDoctorSpecialty']?.toString() ?? 'Spesialis Penyakit Dalam',
@@ -245,7 +286,12 @@ class PatientActivityService {
             time: data['latestConsultationTime']?.toString() ?? '14:00',
             lastMessage: data['latestConsultationMessage']?.toString() ?? 'Konsultasi selesai',
           );
+        } else {
+          latestConsultationNotifier.value = null;
         }
+      } else {
+        latestRiskNotifier.value = null;
+        latestConsultationNotifier.value = null;
       }
 
       // 3. Muat daftar pengingat obat dari subcollection
@@ -272,6 +318,8 @@ class PatientActivityService {
             );
           }
         }
+      } else {
+        remindersNotifier.value = [];
       }
 
       // 4. Muat daftar riwayat risiko dari subcollection

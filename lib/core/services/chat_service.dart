@@ -270,14 +270,17 @@ class ChatService {
     final cleanTargetDoctor =
         targetDoctorName.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
 
-    // 1. Cari percakapan yang sudah ada di Firestore agar riwayat chat tidak hilang
+    // 1. Cari percakapan yang sudah ada di Firestore KHUSUS untuk patientId == uid dan dokter ini.
+    // PENTING: Jangan pernah mengambil/menautkan chat milik pasien lain berdasarkan nama/fallback,
+    // agar akun baru tidak mewarisi riwayat chat pengguna lain.
     try {
-      final allChatsSnap = await _db.collection('consultation_chats').get();
+      final patientChatsSnap = await _db
+          .collection('consultation_chats')
+          .where('patientId', isEqualTo: uid)
+          .get();
 
-      // Prioritas 1: Cocokkan patientId dan dokter
-      for (final doc in allChatsSnap.docs) {
+      for (final doc in patientChatsSnap.docs) {
         final data = doc.data();
-        final pId = data['patientId']?.toString() ?? '';
         final docDoctorId = data['doctorId']?.toString().trim() ?? '';
         final docDoctorName =
             data['doctorName']?.toString().toLowerCase().trim() ?? '';
@@ -291,14 +294,15 @@ class ChatService {
           isDoctorMatch = (docDoctorId == doctorId);
         }
         if (!isDoctorMatch &&
+            (doctorId == null || doctorId.isEmpty || docDoctorId.isEmpty) &&
             cleanDocDoctor.isNotEmpty &&
             cleanTargetDoctor.isNotEmpty) {
-          isDoctorMatch = cleanDocDoctor.contains(cleanTargetDoctor) ||
+          isDoctorMatch = cleanDocDoctor == cleanTargetDoctor ||
+              cleanDocDoctor.contains(cleanTargetDoctor) ||
               cleanTargetDoctor.contains(cleanDocDoctor);
         }
 
-        if (isDoctorMatch &&
-            (pId == uid || (uid != 'guest_patient' && pId.isEmpty))) {
+        if (isDoctorMatch) {
           doc.reference.update({
             'patientName': resolvedPatientName,
             if (resolvedPatientPhoto != null && resolvedPatientPhoto.isNotEmpty)
@@ -316,105 +320,6 @@ class ChatService {
           }
           return doc.id;
         }
-      }
-
-      // Prioritas 2: Cocokkan berdasarkan nama pasien dan dokter
-      for (final doc in allChatsSnap.docs) {
-        final data = doc.data();
-        final docPatientName =
-            (data['patientName']?.toString() ?? '').toLowerCase().trim();
-        final pTargetLower = resolvedPatientName.toLowerCase().trim();
-        final docDoctorName =
-            data['doctorName']?.toString().toLowerCase().trim() ?? '';
-        final cleanDocDoctor =
-            docDoctorName.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
-
-        final isDoctorMatch = cleanDocDoctor.contains(cleanTargetDoctor) ||
-            cleanTargetDoctor.contains(cleanDocDoctor);
-        final isPatientMatch = pTargetLower.isNotEmpty &&
-            pTargetLower != 'pasien' &&
-            (docPatientName.contains(pTargetLower) ||
-                pTargetLower.contains(docPatientName));
-
-        if (isDoctorMatch && isPatientMatch) {
-          // Tautkan sesi chat lama ini ke UID pasien yang sekarang login
-          doc.reference.update({
-            'patientId': uid,
-            if (resolvedPatientPhoto != null && resolvedPatientPhoto.isNotEmpty)
-              'patientPhotoUrl': resolvedPatientPhoto,
-            if (resolvedDoctorPhoto != null && resolvedDoctorPhoto.isNotEmpty)
-              'doctorPhotoUrl': resolvedDoctorPhoto,
-            if (doctorId != null && doctorId.isNotEmpty)
-              'doctorId': doctorId,
-            'updatedAt': FieldValue.serverTimestamp(),
-          }).catchError((_) {});
-          if (forceActive) {
-            reactivateChat(doc.id);
-          }
-          return doc.id;
-        }
-      }
-
-      // Prioritas 3: Cari chat apapun dengan dokter ini agar riwayat chat tidak hilang
-      for (final doc in allChatsSnap.docs) {
-        final data = doc.data();
-        final docDoctorName =
-            data['doctorName']?.toString().toLowerCase().trim() ?? '';
-        final cleanDocDoctor =
-            docDoctorName.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
-        final isDoctorMatch = cleanDocDoctor.contains(cleanTargetDoctor) ||
-            cleanTargetDoctor.contains(cleanDocDoctor);
-
-        if (isDoctorMatch) {
-          doc.reference.update({
-            'patientId': uid,
-            if (resolvedPatientName.isNotEmpty && resolvedPatientName != 'Pasien')
-              'patientName': resolvedPatientName,
-            'updatedAt': FieldValue.serverTimestamp(),
-          }).catchError((_) {});
-          if (forceActive) {
-            reactivateChat(doc.id);
-          }
-          return doc.id;
-        }
-      }
-
-      // Prioritas 4: Jika ada sesi chat sebelumnya di database, pakai yang ada agar pesan tidak hilang
-      if (allChatsSnap.docs.isNotEmpty) {
-        final existingDoc = allChatsSnap.docs.first;
-        final data = existingDoc.data();
-        final expTs = data['expiresAt'] as Timestamp?;
-        final createdTs = data['createdAt'] as Timestamp?;
-        final status = data['status']?.toString() ?? 'active';
-        final cDt = createdTs?.toDate() ?? DateTime.now();
-        final eDt = expTs?.toDate() ?? cDt.add(const Duration(minutes: 25));
-        final isPast = DateTime.now().isAfter(eDt);
-
-        final updateMap = <String, dynamic>{
-          'patientId': uid,
-          if (resolvedPatientName.isNotEmpty && resolvedPatientName != 'Pasien')
-            'patientName': resolvedPatientName,
-          'updatedAt': FieldValue.serverTimestamp(),
-        };
-        if (expTs == null) {
-          updateMap['createdAt'] = Timestamp.fromDate(cDt);
-          updateMap['expiresAt'] = Timestamp.fromDate(eDt);
-        }
-        if (forceActive) {
-          final now = DateTime.now();
-          updateMap['status'] = 'active';
-          updateMap['createdAt'] = Timestamp.fromDate(now);
-          updateMap['expiresAt'] = Timestamp.fromDate(now.add(const Duration(minutes: 25)));
-          updateMap['durationMinutes'] = 25;
-        } else if (isPast && status != 'ended') {
-          updateMap['status'] = 'ended';
-        }
-
-        existingDoc.reference.update(updateMap).catchError((_) {});
-        if (forceActive) {
-          reactivateChat(existingDoc.id);
-        }
-        return existingDoc.id;
       }
     } catch (e) {
       debugPrint('⚠️ [ChatService] Query chat eksisting: $e');
@@ -500,10 +405,11 @@ class ChatService {
         }
 
         bool patientMatch = false;
-        if (patientId != null && patientId.isNotEmpty && pId.isNotEmpty) {
+        if (patientId != null && patientId.isNotEmpty) {
+          // Jika patientId tersedia, WAJIB cocok persis berdasarkan UID agar tidak tertukar akun lain
           patientMatch = (pId == patientId);
-        } else if (cleanTargetPatient.isNotEmpty && pName.isNotEmpty) {
-          patientMatch = pName.contains(cleanTargetPatient) || cleanTargetPatient.contains(pName);
+        } else if (pId.isEmpty && cleanTargetPatient.isNotEmpty && pName.isNotEmpty) {
+          patientMatch = (pName == cleanTargetPatient);
         }
 
         if (docMatch && patientMatch) {
@@ -840,10 +746,10 @@ class ChatService {
           return matchName || matchId;
         }).toList();
 
-        return filtered.isNotEmpty ? filtered : chats;
+        return filtered;
       }
 
-      return chats;
+      return const [];
     });
   }
 

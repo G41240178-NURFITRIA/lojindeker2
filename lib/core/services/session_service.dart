@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -42,6 +43,8 @@ class SessionService with WidgetsBindingObserver {
     _isInitialized = true;
 
     WidgetsBinding.instance.addObserver(this);
+
+    if (Firebase.apps.isEmpty) return;
 
     // Pantau perubahan status autentikasi Firebase
     FirebaseAuth.instance.authStateChanges().listen((User? user) {

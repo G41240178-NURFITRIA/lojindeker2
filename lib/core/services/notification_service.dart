@@ -117,13 +117,15 @@ class NotificationService {
   Future<bool?> requestPermission() async {
     if (kIsWeb) return false;
     await init();
-    if (Platform.isAndroid) {
-      final androidImpl = _plugin
-          .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>();
-      final granted = await androidImpl?.requestNotificationsPermission();
-      return granted;
-    }
+    try {
+      if (Platform.isAndroid) {
+        final androidImpl = _plugin
+            .resolvePlatformSpecificImplementation<
+                AndroidFlutterLocalNotificationsPlugin>();
+        final granted = await androidImpl?.requestNotificationsPermission();
+        return granted;
+      }
+    } catch (_) {}
     return true;
   }
 
@@ -400,13 +402,15 @@ class NotificationService {
       iOS: iosDetails,
     );
 
-    await _plugin.show(
-      id: id,
-      title: cleanSender,
-      body: message,
-      notificationDetails: platformDetails,
-      payload: payload,
-    );
+    try {
+      await _plugin.show(
+        id: id,
+        title: cleanSender,
+        body: message,
+        notificationDetails: platformDetails,
+        payload: payload,
+      );
+    } catch (_) {}
   }
 
   /// Menampilkan notifikasi sistem saat pasien menerima balasan chat dari dokter (gaya WhatsApp)

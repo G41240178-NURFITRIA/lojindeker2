@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../features/doctor/screens/doctor_dashboard_screen.dart';
@@ -151,7 +152,18 @@ class DoctorChatNotificationService {
     _currentDoctorName = null;
     _isFirstSnapshot = true;
     _lastKnownMessages.clear();
-    unreadTotalNotifier.value = 0;
+    void applyReset() {
+      if (unreadTotalNotifier.value != 0) {
+        unreadTotalNotifier.value = 0;
+      }
+    }
+
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => applyReset());
+    } else {
+      applyReset();
+    }
     _dismissInAppNotification();
   }
 

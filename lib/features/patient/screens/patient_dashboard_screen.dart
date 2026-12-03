@@ -169,68 +169,298 @@ class _PatientDashboardScreenState extends State<PatientDashboardScreen> {
     }
   }
 
-  /// Dialog notifikasi pasien
+  /// Format waktu singkat untuk item notifikasi chat dokter
+  String _formatChatNotifTime(DateTime? dt) {
+    if (dt == null) return 'Baru saja';
+    final now = DateTime.now();
+    final diff = now.difference(dt);
+    if (diff.inMinutes < 1) return 'Baru saja';
+    if (diff.inMinutes < 60) return '${diff.inMinutes} menit lalu';
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    final isSameDay =
+        now.year == dt.year && now.month == dt.month && now.day == dt.day;
+    if (isSameDay) return '$hh:$mm WIB';
+    final yesterday = now.subtract(const Duration(days: 1));
+    final isYesterday = yesterday.year == dt.year &&
+        yesterday.month == dt.month &&
+        yesterday.day == dt.day;
+    if (isYesterday) return 'Kemarin, $hh:$mm';
+    return '${dt.day}/${dt.month}/${dt.year}';
+  }
+
+  /// Dialog notifikasi pasien (mencakup pesan chat dokter belum terbaca + info umum)
   void _showNotificationDialog() {
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFCE4EC),
-                borderRadius: BorderRadius.circular(10),
+      builder: (ctx) => ValueListenableBuilder<List<UnreadDoctorChatItem>>(
+        valueListenable:
+            PatientChatNotificationService.instance.unreadChatsNotifier,
+        builder: (ctx, unreadChats, _) {
+          final totalUnread = unreadChats.fold<int>(
+            0,
+            (total, item) => total + item.unreadCount,
+          );
+
+          return AlertDialog(
+            backgroundColor: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+            title: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFCE4EC),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(
+                    Icons.notifications_active_rounded,
+                    color: Color(0xFFD81B60),
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Notifikasi Pasien',
+                    style: GoogleFonts.poppins(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF141414),
+                    ),
+                  ),
+                ),
+                if (totalUnread > 0)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE53935),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      '$totalUnread baru',
+                      style: GoogleFonts.poppins(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            content: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(ctx).size.height * 0.55,
               ),
-              child: const Icon(
-                Icons.notifications_active_rounded,
-                color: Color(0xFFD81B60),
-                size: 22,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (unreadChats.isNotEmpty) ...[
+                      Text(
+                        'Chat Dokter Belum Terbaca',
+                        style: GoogleFonts.poppins(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFFD81B60),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      ...unreadChats.map(
+                        (chat) => Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: _buildUnreadDoctorChatNotifItem(
+                            dialogCtx: ctx,
+                            chat: chat,
+                          ),
+                        ),
+                      ),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 4),
+                        child: Divider(
+                          height: 1,
+                          color: Color(0xFFF1E3E7),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    _buildNotificationItem(
+                      icon: Icons.check_circle_outline_rounded,
+                      title: 'Selamat Datang di D-Care',
+                      desc:
+                          'Gunakan aplikasi untuk memantau kesehatan dan kadar gula darah Anda.',
+                      time: 'Baru saja',
+                    ),
+                    const SizedBox(height: 12),
+                    _buildNotificationItem(
+                      icon: Icons.article_outlined,
+                      title: 'Artikel Edukasi Tersedia',
+                      desc: 'Tips dan panduan hidup sehat bagi penyandang diabetes.',
+                      time: 'Tersedia',
+                    ),
+                  ],
+                ),
               ),
             ),
-            const SizedBox(width: 10),
-            Text(
-              'Notifikasi Pasien',
-              style: GoogleFonts.poppins(
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                color: const Color(0xFF141414),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(
+                  'Tutup',
+                  style: GoogleFonts.poppins(
+                    fontWeight: FontWeight.w600,
+                    color: const Color(0xFFD81B60),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildUnreadDoctorChatNotifItem({
+    required BuildContext dialogCtx,
+    required UnreadDoctorChatItem chat,
+  }) {
+    final nameParts = chat.doctorName.trim().split(RegExp(r'\s+'));
+    final initials = nameParts.length >= 2
+        ? '${nameParts[0][0]}${nameParts[1][0]}'.toUpperCase()
+        : (chat.doctorName.isNotEmpty
+            ? chat.doctorName
+                .substring(0, chat.doctorName.length.clamp(0, 2))
+                .toUpperCase()
+            : 'DR');
+
+    return Material(
+      color: const Color(0xFFFFF5F8),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () {
+          Navigator.pop(dialogCtx);
+          if (!mounted) return;
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => LiveChatScreen(
+                doctorId: chat.doctorId.isNotEmpty ? chat.doctorId : null,
+                doctorName: chat.doctorName,
+                specialty: chat.doctorSpecialty,
+                initials: initials,
               ),
             ),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _buildNotificationItem(
-              icon: Icons.check_circle_outline_rounded,
-              title: 'Selamat Datang di D-Care',
-              desc: 'Gunakan aplikasi untuk memantau kesehatan dan kadar gula darah Anda.',
-              time: 'Baru saja',
-            ),
-            const SizedBox(height: 12),
-            _buildNotificationItem(
-              icon: Icons.article_outlined,
-              title: 'Artikel Edukasi Tersedia',
-              desc: 'Tips dan panduan hidup sehat bagi penyandang diabetes.',
-              time: 'Tersedia',
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(
-              'Tutup',
-              style: GoogleFonts.poppins(
-                fontWeight: FontWeight.w600,
-                color: const Color(0xFFD81B60),
-              ),
+          );
+        },
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: const Color(0xFFF8BBD0),
+              width: 1,
             ),
           ),
-        ],
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFCE4EC),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: const Icon(
+                  Icons.chat_bubble_rounded,
+                  size: 17,
+                  color: Color(0xFFD81B60),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            chat.doctorName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.poppins(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF141414),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE53935),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '${chat.unreadCount} pesan',
+                            style: GoogleFonts.poppins(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      chat.lastMessage,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.poppins(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                        color: const Color(0xFF424242),
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          _formatChatNotifTime(chat.lastMessageTime),
+                          style: GoogleFonts.poppins(
+                            fontSize: 9.5,
+                            color: const Color(0xFF9E9E9E),
+                          ),
+                        ),
+                        Text(
+                          'Buka chat ›',
+                          style: GoogleFonts.poppins(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFFD81B60),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -294,48 +524,97 @@ class _PatientDashboardScreenState extends State<PatientDashboardScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          // Kiri: Hanya Notifikasi (sedikit diperbesar, setara header)
-          InkWell(
-            onTap: _showNotificationDialog,
-            borderRadius: BorderRadius.circular(23),
-            child: Container(
-              width: 46,
-              height: 46,
-              decoration: BoxDecoration(
-                color: Colors.white,
-                shape: BoxShape.circle,
-                border: Border.all(color: const Color(0xFFF8BBD0), width: 1.5),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.05),
-                    blurRadius: 6,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  const Icon(
-                    Icons.notifications_none_rounded,
-                    size: 24,
-                    color: Color(0xFF333333),
-                  ),
-                  Positioned(
-                    top: 10,
-                    right: 11,
-                    child: Container(
-                      width: 8,
-                      height: 8,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFD81B60),
-                        shape: BoxShape.circle,
-                      ),
+          // Kiri: Hanya Notifikasi (dengan badge angka real-time jika ada chat dokter belum terbaca)
+          ValueListenableBuilder<int>(
+            valueListenable:
+                PatientChatNotificationService.instance.unreadTotalNotifier,
+            builder: (context, unreadCount, _) {
+              final hasUnreadChat = unreadCount > 0;
+              return InkWell(
+                onTap: _showNotificationDialog,
+                borderRadius: BorderRadius.circular(23),
+                child: Container(
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: hasUnreadChat
+                          ? const Color(0xFFE53935)
+                          : const Color(0xFFF8BBD0),
+                      width: 1.5,
                     ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.05),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            ),
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    alignment: Alignment.center,
+                    children: [
+                      Icon(
+                        hasUnreadChat
+                            ? Icons.notifications_active_rounded
+                            : Icons.notifications_none_rounded,
+                        size: 24,
+                        color: hasUnreadChat
+                            ? const Color(0xFFD81B60)
+                            : const Color(0xFF333333),
+                      ),
+                      if (hasUnreadChat)
+                        Positioned(
+                          top: -3,
+                          right: -3,
+                          child: Container(
+                            constraints: const BoxConstraints(
+                              minWidth: 19,
+                              minHeight: 19,
+                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFE53935),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: Colors.white,
+                                width: 1.8,
+                              ),
+                            ),
+                            child: Center(
+                              child: Text(
+                                unreadCount > 99 ? '99+' : '$unreadCount',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                  height: 1.1,
+                                ),
+                              ),
+                            ),
+                          ),
+                        )
+                      else
+                        Positioned(
+                          top: 10,
+                          right: 11,
+                          child: Container(
+                            width: 8,
+                            height: 8,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFD81B60),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
 
           // Kanan: Sapaan Waktu Real Time, Nama Pasien, & Avatar Profil (Diperbesar setara header)
