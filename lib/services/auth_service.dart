@@ -16,6 +16,13 @@ class AuthService {
 
   final FirebaseAuth _auth = FirebaseAuth.instance;
 
+  /// Menandakan proses registrasi (signUpPatient) sedang berjalan.
+  /// Digunakan oleh [AuthGate] agar tidak men-signOut user baru sebelum
+  /// dokumen `users/{uid}` selesai ditulis ke Firestore (mencegah race condition
+  /// `cloud_firestore/permission-denied`).
+  final ValueNotifier<bool> isSigningUpNotifier = ValueNotifier<bool>(false);
+  bool get isSigningUp => isSigningUpNotifier.value;
+
   User? get currentUser => _auth.currentUser;
   Stream<User?> get authStateChanges => _auth.authStateChanges();
 
@@ -158,7 +165,10 @@ class AuthService {
       throw Exception('Semua field wajib diisi.');
     }
 
-    // Username bebas: tidak ada batasan panjang maupun karakter
+    // Username tidak boleh mengandung '/' karena dipakai sebagai ID dokumen Firestore
+    if (usernameClean.contains('/')) {
+      throw Exception('Username akun tidak boleh mengandung karakter "/".');
+    }
 
     // Email valid
     final emailRegex = RegExp(r'^[\w._%+\-]+@[\w.\-]+\.[a-zA-Z]{2,}$');
@@ -206,36 +216,41 @@ class AuthService {
     }
 
     // ── Buat akun Firebase Auth ───────────────────────────────────
-    late final FirebaseAuth firebaseAuth;
+    // Tandai sedang registrasi agar AuthGate tidak men-signOut user baru
+    // sebelum dokumen users/{uid} selesai ditulis ke Firestore.
+    isSigningUpNotifier.value = true;
+    User? createdNewAuthUser;
     try {
-      firebaseAuth = _auth;
-    UserCredential credential;
-    try {
-      credential = await firebaseAuth.createUserWithEmailAndPassword(
-        email: emailClean,
-        password: password,
-      );
-    } on FirebaseAuthException catch (e) {
-      if (e.code == 'email-already-in-use') {
-        // Coba sign in jika akun Auth sudah terbuat sebelumnya akibat error batch
-        try {
-          credential = await firebaseAuth.signInWithEmailAndPassword(
-            email: emailClean,
-            password: password,
-          );
-        } catch (_) {
+      final firebaseAuth = _auth;
+      UserCredential credential;
+      try {
+        credential = await firebaseAuth.createUserWithEmailAndPassword(
+          email: emailClean,
+          password: password,
+        );
+        createdNewAuthUser = credential.user;
+      } on FirebaseAuthException catch (e) {
+        if (e.code == 'email-already-in-use') {
+          // Coba sign in jika akun Auth sudah terbuat sebelumnya akibat error batch
+          try {
+            credential = await firebaseAuth.signInWithEmailAndPassword(
+              email: emailClean,
+              password: password,
+            );
+          } catch (_) {
+            rethrow;
+          }
+        } else {
           rethrow;
         }
-      } else {
-        rethrow;
       }
-    }
 
       final firebaseUser = credential.user!;
-      try { await firebaseUser.updateDisplayName(fullNameClean); } catch (_) {}
       // Force-refresh ID token agar Firestore Security Rules menerima
       // UID baru sebelum WriteBatch dieksekusi (mencegah permission-denied).
-      try { await firebaseUser.getIdToken(true); } catch (_) {}
+      try {
+        await firebaseUser.getIdToken(true);
+      } catch (_) {}
 
       final normalizedGender =
           SatuSehatService.normalizeGender(gender) ?? 'female';
@@ -251,11 +266,52 @@ class AuthService {
         gender: normalizedGender,
       );
 
-      // ── WriteBatch ke Firestore ───────────────────────────────
-      await repo.createPatient(
-        user: appUser,
-        firebaseUser: firebaseUser,
-      );
+      // ── WriteBatch ke Firestore (dengan 1x retry jika token Web masih sinkron) ──
+      Future<void> cleanupFailedAuth() async {
+        if (createdNewAuthUser != null) {
+          try {
+            await createdNewAuthUser.delete();
+          } catch (_) {}
+        } else {
+          try {
+            await firebaseAuth.signOut();
+          } catch (_) {}
+        }
+      }
+
+      try {
+        await repo.createPatient(
+          user: appUser,
+          firebaseUser: firebaseUser,
+        );
+      } catch (e) {
+        final msg = e.toString().toLowerCase();
+        if (msg.contains('permission-denied')) {
+          debugPrint(
+            '⚠️ [AuthService] Retry createPatient setelah refresh token Auth...',
+          );
+          try {
+            await firebaseUser.getIdToken(true);
+          } catch (_) {}
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          try {
+            await repo.createPatient(
+              user: appUser,
+              firebaseUser: firebaseUser,
+            );
+          } catch (_) {
+            await cleanupFailedAuth();
+            rethrow;
+          }
+        } else {
+          await cleanupFailedAuth();
+          rethrow;
+        }
+      }
+
+      try {
+        await firebaseUser.updateDisplayName(fullNameClean);
+      } catch (_) {}
 
       debugPrint(
         '✅ [AuthService] Pasien terdaftar: ${appUser.uid}',
@@ -308,6 +364,8 @@ class AuthService {
     } on FirebaseAuthException catch (e) {
       debugPrint('❌ [AuthService] signUpPatient Firebase: ${e.code}');
       throw Exception(_mapError(e.code, e.message ?? 'Gagal mendaftar.'));
+    } finally {
+      isSigningUpNotifier.value = false;
     }
   }
 

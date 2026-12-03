@@ -75,11 +75,10 @@ class _AuthGateState extends State<AuthGate> {
       return const LoginScreen();
     }
 
-    return StreamBuilder<User?>(
-      stream: FirebaseAuth.instance.authStateChanges(),
-      builder: (context, snapshot) {
-        // Tampilkan loading screen sementara Firebase memeriksa sesi
-        if (snapshot.connectionState == ConnectionState.waiting) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: AuthService.instance.isSigningUpNotifier,
+      builder: (context, isSigningUp, _) {
+        if (isSigningUp) {
           return const Scaffold(
             backgroundColor: Color(0xFFFAF1F1),
             body: Center(
@@ -90,18 +89,11 @@ class _AuthGateState extends State<AuthGate> {
           );
         }
 
-        final user = snapshot.data;
-        if (user == null) {
-          PatientChatNotificationService.instance.stopListening();
-          DoctorChatNotificationService.instance.stopListening();
-          return const LandingScreen();
-        }
-
-        // Pengguna terautentikasi di Auth, muat data profil & role dari Firestore
-        return FutureBuilder<AppUser?>(
-          future: UserRepository.instance.findByUid(user.uid),
-          builder: (context, userSnapshot) {
-            if (userSnapshot.connectionState == ConnectionState.waiting) {
+        return StreamBuilder<User?>(
+          stream: FirebaseAuth.instance.authStateChanges(),
+          builder: (context, snapshot) {
+            // Tampilkan loading screen sementara Firebase memeriksa sesi
+            if (snapshot.connectionState == ConnectionState.waiting) {
               return const Scaffold(
                 backgroundColor: Color(0xFFFAF1F1),
                 body: Center(
@@ -112,24 +104,70 @@ class _AuthGateState extends State<AuthGate> {
               );
             }
 
-            final appUser = userSnapshot.data;
-
-            // Jika UID tidak ditemukan di admins, doctors, maupun users
-            if (appUser == null) {
+            final user = snapshot.data;
+            if (user == null) {
               PatientChatNotificationService.instance.stopListening();
               DoctorChatNotificationService.instance.stopListening();
-              // Sign out agar tidak tersangkut
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                AuthService.instance.signOut();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Akun tidak terdaftar di sistem.'),
-                    backgroundColor: Color(0xFFBA171E),
-                  ),
-                );
-              });
               return const LandingScreen();
             }
+
+            // Jangan jalankan findByUid / auto-signOut saat registrasi pasien baru
+            // sedang menulis dokumen Firestore.
+            if (AuthService.instance.isSigningUp) {
+              return const Scaffold(
+                backgroundColor: Color(0xFFFAF1F1),
+                body: Center(
+                  child: CircularProgressIndicator(
+                    valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFBA171E)),
+                  ),
+                ),
+              );
+            }
+
+            // Pengguna terautentikasi di Auth, muat data profil & role dari Firestore
+            return FutureBuilder<AppUser?>(
+              future: UserRepository.instance.findByUid(user.uid),
+              builder: (context, userSnapshot) {
+                if (userSnapshot.connectionState == ConnectionState.waiting) {
+                  return const Scaffold(
+                    backgroundColor: Color(0xFFFAF1F1),
+                    body: Center(
+                      child: CircularProgressIndicator(
+                        valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFBA171E)),
+                      ),
+                    ),
+                  );
+                }
+
+                final appUser = userSnapshot.data;
+
+                // Jika UID tidak ditemukan di admins, doctors, maupun users
+                if (appUser == null) {
+                  if (AuthService.instance.isSigningUp) {
+                    return const Scaffold(
+                      backgroundColor: Color(0xFFFAF1F1),
+                      body: Center(
+                        child: CircularProgressIndicator(
+                          valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFBA171E)),
+                        ),
+                      ),
+                    );
+                  }
+                  PatientChatNotificationService.instance.stopListening();
+                  DoctorChatNotificationService.instance.stopListening();
+                  // Sign out agar tidak tersangkut
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (AuthService.instance.isSigningUp) return;
+                    AuthService.instance.signOut();
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Akun tidak terdaftar di sistem.'),
+                        backgroundColor: Color(0xFFBA171E),
+                      ),
+                    );
+                  });
+                  return const LandingScreen();
+                }
 
             // Validasi status dokter aktif
             if (appUser.role == AppRole.doctor && !appUser.isActive) {
@@ -179,6 +217,8 @@ class _AuthGateState extends State<AuthGate> {
             }
           },
         );
+      },
+    );
       },
     );
   }
