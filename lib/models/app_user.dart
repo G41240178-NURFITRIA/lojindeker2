@@ -59,8 +59,9 @@ class AppUser {
   final String? schedule;
   final String? photoUrl;
 
-  // Integrasi SATUSEHAT Kemenkes (tanpa NIK — via nama, tanggal lahir, gender)
+  // Integrasi SATUSEHAT Kemenkes (via nama/tanggal lahir/gender atau NIK opsional)
   final String? gender; // 'male' | 'female'
+  final String? nik; // 16 digit NIK opsional / prototype
   final String? satusehatIhsNumber;
   final String? satusehatName;
   final String? satusehatMode; // 'live' | 'simulation'
@@ -82,6 +83,7 @@ class AppUser {
     this.schedule,
     this.photoUrl,
     this.gender,
+    this.nik,
     this.satusehatIhsNumber,
     this.satusehatName,
     this.satusehatMode,
@@ -102,6 +104,7 @@ class AppUser {
       schedule: (map['schedule'] as String?) ?? 'Senin - Jumat (09:00 - 17:00)',
       photoUrl: map['photoUrl'] as String?,
       gender: map['gender'] as String?,
+      nik: map['nik'] as String?,
       satusehatIhsNumber: map['satusehatIhsNumber'] as String?,
       satusehatName: map['satusehatName'] as String?,
       satusehatMode: map['satusehatMode'] as String?,
@@ -120,6 +123,7 @@ class AppUser {
       'role': role.firestoreValue,
       if (photoUrl != null && photoUrl!.isNotEmpty) 'photoUrl': photoUrl,
       if (gender != null && gender!.isNotEmpty) 'gender': gender,
+      if (nik != null && nik!.isNotEmpty) 'nik': nik,
       if (satusehatIhsNumber != null && satusehatIhsNumber!.isNotEmpty)
         'satusehatIhsNumber': satusehatIhsNumber,
       if (satusehatName != null && satusehatName!.isNotEmpty)
@@ -157,6 +161,7 @@ class AppUser {
     String? schedule,
     String? photoUrl,
     String? gender,
+    String? nik,
     String? satusehatIhsNumber,
     String? satusehatName,
     String? satusehatMode,
@@ -175,6 +180,7 @@ class AppUser {
       schedule: schedule ?? this.schedule,
       photoUrl: photoUrl ?? this.photoUrl,
       gender: gender ?? this.gender,
+      nik: nik ?? this.nik,
       satusehatIhsNumber: satusehatIhsNumber ?? this.satusehatIhsNumber,
       satusehatName: satusehatName ?? this.satusehatName,
       satusehatMode: satusehatMode ?? this.satusehatMode,

@@ -22,6 +22,7 @@ import '../../patient/models/consultation_booking_model.dart';
 import 'doctor_all_chats_screen.dart';
 import 'doctor_change_password_screen.dart';
 import 'doctor_prescription_note_screen.dart';
+import 'doctor_satusehat_patients_screen.dart';
 
 /// Model chat pasien untuk dashboard dokter
 class DoctorPatientChat {
@@ -178,6 +179,8 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
       setState(() {
         _bookingNotifications = bookings;
       });
+    }, onError: (e) {
+      debugPrint('⚠️ Error subscribing to booking notifications: $e');
     });
   }
 
@@ -205,6 +208,8 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
         _patientPhotosCache.clear();
         _patientPhotosCache.addAll(map);
       });
+    }, onError: (e) {
+      debugPrint('⚠️ Error subscribing to patient photos: $e');
     });
   }
 
@@ -251,6 +256,8 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
       setState(() {
         _chats = realtimeChats.map((c) => c.toDoctorPatientChat()).toList();
       });
+    }, onError: (e) {
+      debugPrint('⚠️ Error subscribing to chats: $e');
     });
   }
 
@@ -345,6 +352,8 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
           _subscribeToChats();
         }
       }
+    }, onError: (e) {
+      debugPrint('⚠️ Error listening to doctor profile: $e');
     });
   }
 
@@ -761,8 +770,6 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
   /// yang sesungguhnya (bukan dummy), secara real-time.
   void _subscribeToPatientCount() {
     _patientCountSubscription?.cancel();
-    _bookingNotificationsSub?.cancel();
-    _patientPhotosSub?.cancel();
     _patientCountSubscription = FirebaseFirestore.instance
         .collection('users')
         .snapshots()
@@ -781,6 +788,8 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
     _doctorProfileSubscription?.cancel();
     _chatSubscription?.cancel();
     _patientCountSubscription?.cancel();
+    _bookingNotificationsSub?.cancel();
+    _patientPhotosSub?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -1281,6 +1290,11 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                     // 2 Summary Metric Cards (Total pasien: 128 & Chat belum dibaca: 5)
                     _buildSummaryCards(),
 
+                    const SizedBox(height: 14),
+
+                    // Kartu Akses Cepat: Daftar Pasien Terintegrasi SATUSEHAT (Prototype NIK)
+                    _buildSatuSehatPatientsBanner(),
+
                     const SizedBox(height: 18),
 
                     // Section Header: "Pesan terbaru" & "Lihat semua"
@@ -1544,6 +1558,137 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  /// Kartu akses cepat untuk melihat daftar pasien terintegrasi SATUSEHAT (Prototype NIK)
+  Widget _buildSatuSehatPatientsBanner() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () {
+            final effectiveDocName = _doctorDisplayName.trim().isNotEmpty
+                ? _doctorDisplayName.trim()
+                : widget.doctorName;
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => DoctorSatuSehatPatientsScreen(
+                  doctorName: effectiveDocName,
+                ),
+              ),
+            );
+          },
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color(0xFF00897B),
+                  Color(0xFF00695C),
+                ],
+              ),
+              borderRadius: BorderRadius.circular(18),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF00695C).withValues(alpha: 0.22),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: const Icon(
+                    Icons.health_and_safety_rounded,
+                    color: Colors.white,
+                    size: 24,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              'Pasien Terintegrasi SATUSEHAT',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.poppins(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.22),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              'Prototype NIK',
+                              style: GoogleFonts.poppins(
+                                fontSize: 8.5,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Lihat daftar pasien terverifikasi NIK → IHS Number & cek NIK',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.poppins(
+                          fontSize: 10.5,
+                          color: Colors.white.withValues(alpha: 0.88),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.18),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.arrow_forward_ios_rounded,
+                    size: 13,
+                    color: Colors.white,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

@@ -20,6 +20,11 @@ class _DevicePreviewWrapperState extends State<DevicePreviewWrapper> {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
+        // Hindari error layout 0x0 pada frame pertama saat viewport web sedang inisialisasi
+        if (constraints.maxWidth <= 0 || constraints.maxHeight <= 0) {
+          return const ColoredBox(color: Color(0xFF141518));
+        }
+
         // If on real mobile screen or user disabled mockup, show full screen
         if (constraints.maxWidth <= 540 || !_usePhoneMockup) {
           return Stack(
@@ -40,12 +45,15 @@ class _DevicePreviewWrapperState extends State<DevicePreviewWrapper> {
 
         // On desktop browser: render a realistic smartphone mockup
         final screenHeight = constraints.maxHeight;
-        final phoneHeight = (screenHeight * 0.94).clamp(680.0, 840.0);
-        const phoneWidth = 390.0; // Standard smartphone width
+        final maxAvailableHeight = (screenHeight - 40.0).clamp(320.0, 840.0);
+        final phoneHeight = (screenHeight * 0.94).clamp(320.0, maxAvailableHeight);
+        final phoneWidth = constraints.maxWidth >= 430.0
+            ? 390.0
+            : (constraints.maxWidth - 32.0).clamp(300.0, 390.0);
 
-        return Scaffold(
-          backgroundColor: const Color(0xFF141518),
-          body: Stack(
+        return Material(
+          color: const Color(0xFF141518),
+          child: Stack(
             children: [
               // Subtle background ambient pattern
               Center(

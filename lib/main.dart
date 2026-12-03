@@ -12,16 +12,33 @@ import 'auth_gate.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await NotificationService().init();
+
+  try {
+    await NotificationService().init();
+  } catch (e) {
+    debugPrint('⚠️ [main] NotificationService init error: $e');
+  }
 
   // Inisialisasi Firebase & dotenv
-  await FirebaseConfig.initialize();
+  try {
+    await FirebaseConfig.initialize();
+  } catch (e) {
+    debugPrint('⚠️ [main] FirebaseConfig init error: $e');
+  }
 
   // Inisialisasi SessionService untuk auto-timeout
-  await SessionService.instance.init();
+  try {
+    await SessionService.instance.init();
+  } catch (e) {
+    debugPrint('⚠️ [main] SessionService init error: $e');
+  }
 
   // Inisialisasi Background Service agar notifikasi chat tetap jalan saat recent apps di-swipe
-  await AppBackgroundService.instance.initialize();
+  try {
+    await AppBackgroundService.instance.initialize();
+  } catch (e) {
+    debugPrint('⚠️ [main] AppBackgroundService init error: $e');
+  }
 
   // Set system UI overlay style to match status bar
   SystemChrome.setSystemUIOverlayStyle(

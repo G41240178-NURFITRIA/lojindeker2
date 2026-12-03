@@ -4,6 +4,10 @@ import 'package:flutter/foundation.dart';
 
 import '../models/app_user.dart';
 import '../core/services/admin_activity_service.dart';
+import '../core/services/doctor_chat_notification_service.dart';
+import '../core/services/patient_activity_service.dart';
+import '../core/services/patient_chat_notification_service.dart';
+import '../core/services/profile_image_service.dart';
 import '../core/services/satusehat_service.dart';
 import '../core/services/session_service.dart';
 import 'user_repository.dart';
@@ -108,6 +112,12 @@ class AuthService {
         fullName: appUser.fullName.isNotEmpty ? appUser.fullName : appUser.username,
         role: appUser.role.firestoreValue,
       );
+
+      // Bersihkan state lokal akun sebelumnya agar tidak bocor ke sesi login baru
+      PatientActivityService.instance.resetLocalData();
+      PatientChatNotificationService.instance.stopListening();
+      DoctorChatNotificationService.instance.stopListening();
+      ProfileImageService().profileImagePath.value = null;
 
       // Reset waktu aktif dan mulai tracking sesi otomatis
       await SessionService.instance.saveLastActive();
@@ -299,6 +309,12 @@ class AuthService {
         email: emailClean,
         username: usernameClean,
       );
+
+      // Bersihkan state lokal akun sebelumnya agar akun baru mulai dari kondisi bersih
+      PatientActivityService.instance.resetLocalData();
+      PatientChatNotificationService.instance.stopListening();
+      DoctorChatNotificationService.instance.stopListening();
+      ProfileImageService().profileImagePath.value = null;
 
       // Mulai tracking sesi otomatis untuk pasien baru
       await SessionService.instance.saveLastActive();
@@ -642,6 +658,10 @@ class AuthService {
         role: role,
       );
     }
+    PatientChatNotificationService.instance.stopListening();
+    DoctorChatNotificationService.instance.stopListening();
+    PatientActivityService.instance.resetLocalData();
+    ProfileImageService().profileImagePath.value = null;
     await SessionService.instance.stopSession();
     await _auth.signOut();
     debugPrint('ℹ️ [AuthService] User logout.');
