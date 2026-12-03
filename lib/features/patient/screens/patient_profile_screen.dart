@@ -664,6 +664,7 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                 if (linkStatus == null || !linkStatus.isConnected) {
                   return const SizedBox(height: 28);
                 }
+                final isLive = linkStatus.isLive;
                 return Padding(
                   padding: const EdgeInsets.only(top: 8, bottom: 22),
                   child: Container(
@@ -672,27 +673,39 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                       vertical: 5,
                     ),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFE0F2F1),
+                      color: isLive
+                          ? const Color(0xFFE0F2F1)
+                          : const Color(0xFFFFF8E1),
                       borderRadius: BorderRadius.circular(20),
                       border: Border.all(
-                        color: const Color(0xFF00897B).withValues(alpha: 0.45),
+                        color: isLive
+                            ? const Color(0xFF00897B).withValues(alpha: 0.45)
+                            : const Color(0xFFFFCA28),
                       ),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(
-                          Icons.verified_rounded,
+                        Icon(
+                          isLive
+                              ? Icons.verified_rounded
+                              : Icons.science_outlined,
                           size: 14,
-                          color: Color(0xFF00695C),
+                          color: isLive
+                              ? const Color(0xFF00695C)
+                              : const Color(0xFFB45309),
                         ),
                         const SizedBox(width: 5),
                         Text(
-                          'Terdaftar SATUSEHAT • ${linkStatus.ihsNumber}',
+                          isLive
+                              ? 'Terdaftar SATUSEHAT • ${linkStatus.ihsNumber}'
+                              : 'Simulasi SATUSEHAT • ${linkStatus.ihsNumber}',
                           style: GoogleFonts.poppins(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
-                            color: const Color(0xFF00695C),
+                            color: isLive
+                                ? const Color(0xFF00695C)
+                                : const Color(0xFFB45309),
                           ),
                         ),
                       ],

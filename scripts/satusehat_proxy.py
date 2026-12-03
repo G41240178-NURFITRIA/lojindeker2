@@ -13,13 +13,28 @@ Endpoint:
 - POST /satusehat/patient  (body JSON: FHIR R4 resource Patient)
 """
 
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import ssl
 import time
+from typing import Any, Optional
 import urllib.error
 import urllib.parse
 import urllib.request
+
+
+def build_ssl_context() -> ssl.SSLContext:
+    """Bangun SSLContext valid menggunakan CA bundle certifi agar lolos TLS Windows."""
+    try:
+        import certifi  # type: ignore
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+SSL_CONTEXT = build_ssl_context()
 
 
 def load_dotenv(env_path: str = ".env") -> dict:
@@ -65,13 +80,21 @@ else:
         "SATUSEHAT_BASE_URL", "https://api-satusehat-stg.dto.kemkes.go.id/fhir-r4/v1"
     ).rstrip("/")
 
-_TOKEN_CACHE = {"token": None, "expires_at": 0.0}
+_CACHED_TOKEN: Optional[str] = None
+_TOKEN_EXPIRES_AT: float = 0.0
+
+
+def _reset_token_cache() -> None:
+    global _CACHED_TOKEN, _TOKEN_EXPIRES_AT
+    _CACHED_TOKEN = None
+    _TOKEN_EXPIRES_AT = 0.0
 
 
 def get_access_token() -> str:
+    global _CACHED_TOKEN, _TOKEN_EXPIRES_AT
     now = time.time()
-    if _TOKEN_CACHE["token"] and now < _TOKEN_CACHE["expires_at"]:
-        return _TOKEN_CACHE["token"]
+    if _CACHED_TOKEN is not None and now < _TOKEN_EXPIRES_AT:
+        return _CACHED_TOKEN
 
     if not CLIENT_ID or not CLIENT_SECRET:
         raise RuntimeError(
@@ -88,16 +111,16 @@ def get_access_token() -> str:
         headers={"Content-Type": "application/x-www-form-urlencoded"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    with urllib.request.urlopen(req, timeout=20, context=SSL_CONTEXT) as resp:
+        data: dict[str, Any] = json.loads(resp.read().decode("utf-8"))
 
-    token = data.get("access_token")
+    token = str(data.get("access_token") or "").strip()
     if not token:
         raise RuntimeError("Response SATUSEHAT tidak mengandung access_token")
 
     expires_in = int(data.get("expires_in", 3599))
-    _TOKEN_CACHE["token"] = token
-    _TOKEN_CACHE["expires_at"] = now + max(60, expires_in - 60)
+    _CACHED_TOKEN = token
+    _TOKEN_EXPIRES_AT = now + max(60, expires_in - 60)
     return token
 
 
@@ -137,6 +160,35 @@ class SatuSehatProxyHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if parsed.path.startswith("/satusehat/patient/"):
+            ihs_id = parsed.path.split("/satusehat/patient/", 1)[1].strip("/")
+            if not ihs_id:
+                self._send_json(400, {"error": "IHS Number wajib diisi"})
+                return
+            try:
+                token = get_access_token()
+                fhir_url = f"{BASE_URL}/Patient/{urllib.parse.quote(ihs_id)}"
+                req = urllib.request.Request(
+                    fhir_url,
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Accept": "application/fhir+json",
+                    },
+                    method="GET",
+                )
+                with urllib.request.urlopen(req, timeout=20, context=SSL_CONTEXT) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                print(f"[GET /Patient/{ihs_id}] -> 200 OK")
+                self._send_json(200, data)
+            except urllib.error.HTTPError as err:
+                err_body = err.read().decode("utf-8", errors="replace")
+                if err.code == 401:
+                    _reset_token_cache()
+                self._send_json(err.code, {"error": err_body})
+            except Exception as exc:
+                self._send_json(500, {"error": str(exc)})
+            return
+
         if parsed.path != "/satusehat/patient":
             self._send_json(404, {"error": "Endpoint tidak ditemukan"})
             return
@@ -169,14 +221,14 @@ class SatuSehatProxyHandler(BaseHTTPRequestHandler):
                 },
                 method="GET",
             )
-            with urllib.request.urlopen(req, timeout=20) as resp:
+            with urllib.request.urlopen(req, timeout=20, context=SSL_CONTEXT) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
+            print(f"[GET /Patient] name='{name}' dob='{birthdate}' gender='{gender}' -> total={data.get('total', 0)}")
             self._send_json(200, data)
         except urllib.error.HTTPError as err:
             err_body = err.read().decode("utf-8", errors="replace")
             if err.code == 401:
-                _TOKEN_CACHE["token"] = None
-                _TOKEN_CACHE["expires_at"] = 0.0
+                _reset_token_cache()
             self._send_json(err.code, {"error": err_body})
         except Exception as exc:
             self._send_json(500, {"error": str(exc)})
@@ -215,16 +267,17 @@ class SatuSehatProxyHandler(BaseHTTPRequestHandler):
                 },
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=25) as resp:
+            with urllib.request.urlopen(req, timeout=25, context=SSL_CONTEXT) as resp:
                 status_code = resp.status
                 resp_raw = resp.read().decode("utf-8")
                 data = json.loads(resp_raw) if resp_raw else {}
+            created_id = data.get("id") or (data.get("data") or {}).get("patient_id") or "-"
+            print(f"[POST /Patient] -> HTTP {status_code} | IHS={created_id}")
             self._send_json(status_code, data)
         except urllib.error.HTTPError as err:
             err_body = err.read().decode("utf-8", errors="replace")
             if err.code == 401:
-                _TOKEN_CACHE["token"] = None
-                _TOKEN_CACHE["expires_at"] = 0.0
+                _reset_token_cache()
             try:
                 parsed_err = json.loads(err_body)
             except Exception:
@@ -235,7 +288,7 @@ class SatuSehatProxyHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    server = HTTPServer(("127.0.0.1", PORT), SatuSehatProxyHandler)
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), SatuSehatProxyHandler)
     print(f"SATUSEHAT Patient Proxy (GET & POST Patient saja) berjalan di http://localhost:{PORT}")
     print(f"Target FHIR R4: {BASE_URL}/Patient")
     print(

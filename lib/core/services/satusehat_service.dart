@@ -283,7 +283,7 @@ class SatuSehatService {
 
     try {
       http.Response response;
-      if (SatuSehatConfig.proxyUrl.isNotEmpty) {
+      if (SatuSehatConfig.shouldUseProxy) {
         final proxyUri = Uri.parse('${SatuSehatConfig.proxyUrl}/satusehat/patient')
             .replace(
           queryParameters: <String, String>{
@@ -879,7 +879,7 @@ class SatuSehatService {
     final client = httpClient ?? http.Client();
     try {
       http.Response response;
-      if (SatuSehatConfig.proxyUrl.isNotEmpty) {
+      if (SatuSehatConfig.shouldUseProxy) {
         final proxyUri = Uri.parse('${SatuSehatConfig.proxyUrl}/satusehat/patient');
         response = await client
             .post(

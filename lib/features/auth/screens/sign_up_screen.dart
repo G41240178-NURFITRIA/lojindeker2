@@ -154,9 +154,25 @@ class _SignUpScreenState extends State<SignUpScreen> {
 
       if (!mounted) return;
 
-      final successMsg = appUser.isSatuSehatConnected
-          ? 'Pendaftaran berhasil! Selamat datang, ${appUser.fullName} (IHS SATUSEHAT: ${appUser.satusehatIhsNumber}).'
-          : 'Pendaftaran berhasil! Selamat datang, ${appUser.fullName}.';
+      final syncErr = AuthService.instance.lastSatuSehatSyncError;
+      final String successMsg;
+      final Color snackColor;
+      if (appUser.isSatuSehatLive) {
+        successMsg =
+            'Pendaftaran berhasil! Otomatis terdaftar SATUSEHAT Live (IHS: ${appUser.satusehatIhsNumber}).';
+        snackColor = const Color(0xFF2E7D32);
+      } else if (syncErr != null && syncErr.isNotEmpty) {
+        successMsg =
+            'Akun D-Care berhasil dibuat, tetapi auto-POST SATUSEHAT tertunda: $syncErr';
+        snackColor = const Color(0xFFE65100);
+      } else if (appUser.isSatuSehatConnected) {
+        successMsg =
+            'Pendaftaran berhasil! Selamat datang, ${appUser.fullName} (Mode Simulasi IHS: ${appUser.satusehatIhsNumber}).';
+        snackColor = const Color(0xFF2E7D32);
+      } else {
+        successMsg = 'Pendaftaran berhasil! Selamat datang, ${appUser.fullName}.';
+        snackColor = const Color(0xFF2E7D32);
+      }
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -164,7 +180,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
             successMsg,
             style: GoogleFonts.poppins(),
           ),
-          backgroundColor: const Color(0xFF2E7D32),
+          backgroundColor: snackColor,
+          duration: Duration(seconds: syncErr != null ? 6 : 4),
         ),
       );
 

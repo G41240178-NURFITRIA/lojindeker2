@@ -19,6 +19,13 @@ class AuthService {
   User? get currentUser => _auth.currentUser;
   Stream<User?> get authStateChanges => _auth.authStateChanges();
 
+  /// Pesan peringatan terakhir bila auto-POST SATUSEHAT gagal saat pendaftaran.
+  String? lastSatuSehatSyncError;
+
+  /// Menandakan proses pendaftaran sedang berlangsung agar AuthGate tidak
+  /// langsung memanggil signOut() sebelum dokumen profil Firestore selesai dibuat.
+  final ValueNotifier<bool> isRegisteringNotifier = ValueNotifier<bool>(false);
+
   // ─── Terjemahan error Firebase → Bahasa Indonesia ─────────────────
   String _mapError(String code, [String fallback = 'Terjadi kesalahan autentikasi.']) {
     switch (code) {
@@ -207,29 +214,30 @@ class AuthService {
 
     // ── Buat akun Firebase Auth ───────────────────────────────────
     late final FirebaseAuth firebaseAuth;
+    isRegisteringNotifier.value = true;
     try {
       firebaseAuth = _auth;
-    UserCredential credential;
-    try {
-      credential = await firebaseAuth.createUserWithEmailAndPassword(
-        email: emailClean,
-        password: password,
-      );
-    } on FirebaseAuthException catch (e) {
-      if (e.code == 'email-already-in-use') {
-        // Coba sign in jika akun Auth sudah terbuat sebelumnya akibat error batch
-        try {
-          credential = await firebaseAuth.signInWithEmailAndPassword(
-            email: emailClean,
-            password: password,
-          );
-        } catch (_) {
+      UserCredential credential;
+      try {
+        credential = await firebaseAuth.createUserWithEmailAndPassword(
+          email: emailClean,
+          password: password,
+        );
+      } on FirebaseAuthException catch (e) {
+        if (e.code == 'email-already-in-use') {
+          // Coba sign in jika akun Auth sudah terbuat sebelumnya akibat error batch
+          try {
+            credential = await firebaseAuth.signInWithEmailAndPassword(
+              email: emailClean,
+              password: password,
+            );
+          } catch (_) {
+            rethrow;
+          }
+        } else {
           rethrow;
         }
-      } else {
-        rethrow;
       }
-    }
 
       final firebaseUser = credential.user!;
       try { await firebaseUser.updateDisplayName(fullNameClean); } catch (_) {}
@@ -251,7 +259,7 @@ class AuthService {
         gender: normalizedGender,
       );
 
-      // ── WriteBatch ke Firestore ───────────────────────────────
+      // ── Simpan profil & loginLookup ke Firestore ──────────────
       await repo.createPatient(
         user: appUser,
         firebaseUser: firebaseUser,
@@ -263,7 +271,9 @@ class AuthService {
 
       // ── Otomatis POST /Patient ke SATUSEHAT Kemenkes (tanpa NIK) ──
       // Non-blocking terhadap keberhasilan registrasi: jika SATUSEHAT/proxy
-      // sedang tidak tersedia, akun D-Care tetap berhasil dibuat.
+      // sedang tidak tersedia, akun D-Care tetap berhasil dibuat dan pesan
+      // peringatan disimpan di lastSatuSehatSyncError.
+      lastSatuSehatSyncError = null;
       try {
         final ssResult =
             await SatuSehatService.instance.createPatientInSatuSehat(
@@ -285,9 +295,11 @@ class AuthService {
           satusehatSyncedAt: ssResult.createdAt,
         );
         debugPrint(
-          '✅ [AuthService] Otomatis terdaftar di SATUSEHAT (IHS: ${ssResult.ihsNumber})',
+          '✅ [AuthService] Otomatis terdaftar di SATUSEHAT '
+          '(${ssResult.isSimulation ? "SIMULASI" : "LIVE"}, IHS: ${ssResult.ihsNumber})',
         );
       } catch (e) {
+        lastSatuSehatSyncError = e.toString().replaceFirst('Exception: ', '');
         debugPrint(
           '⚠️ [AuthService] Auto-POST SATUSEHAT dilewati (akun tetap terbuat): $e',
         );
@@ -308,6 +320,8 @@ class AuthService {
     } on FirebaseAuthException catch (e) {
       debugPrint('❌ [AuthService] signUpPatient Firebase: ${e.code}');
       throw Exception(_mapError(e.code, e.message ?? 'Gagal mendaftar.'));
+    } finally {
+      isRegisteringNotifier.value = false;
     }
   }
 

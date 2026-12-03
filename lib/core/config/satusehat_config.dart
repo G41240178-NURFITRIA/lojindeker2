@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 /// Konfigurasi koneksi SATUSEHAT Kemenkes (HL7 FHIR R4).
@@ -70,9 +71,30 @@ class SatuSehatConfig {
   static String get proxyUrl =>
       _trimTrailingSlash(_envValue('SATUSEHAT_PROXY_URL'));
 
+  /// True jika Client ID & Client Secret terisi di `.env`.
+  static bool get hasDirectCredentials =>
+      clientId.isNotEmpty && clientSecret.isNotEmpty;
+
+  /// True jika proxyUrl menunjuk ke loopback lokal (`localhost` / `127.0.0.1`).
+  static bool get isLocalhostProxy {
+    final lower = proxyUrl.toLowerCase();
+    return lower.contains('://localhost') || lower.contains('://127.0.0.1');
+  }
+
+  /// Menentukan apakah request harus melewati Proxy atau langsung OAuth2 ke SATUSEHAT:
+  /// - Di **Flutter Web (`kIsWeb`)**: WAJIB lewat proxy jika `proxyUrl` terisi (karena CORS browser).
+  /// - Di **Android / iOS / Desktop (`!kIsWeb`)**: jika `proxyUrl` adalah `localhost` dan kredensial
+  ///   langsung sudah terisi di `.env`, langsung tembak server SATUSEHAT agar tetap otomatis Live di HP!
+  static bool get shouldUseProxy {
+    if (proxyUrl.isEmpty) return false;
+    if (kIsWeb) return true;
+    if (isLocalhostProxy && hasDirectCredentials) return false;
+    return true;
+  }
+
   /// True jika proxy terkonfigurasi ATAU Client ID + Client Secret sudah diisi di `.env`.
   static bool get isLiveConfigured =>
-      proxyUrl.isNotEmpty || (clientId.isNotEmpty && clientSecret.isNotEmpty);
+      proxyUrl.isNotEmpty || hasDirectCredentials;
 
   static String get environmentLabel {
     if (!isLiveConfigured) return 'Mode Simulasi Sandbox';

@@ -49,14 +49,12 @@ class UserRepository {
     return null;
   }
 
-  // ─── Daftar Pasien (WriteBatch) ───────────────────────────────────
-  /// Simpan profil pasien baru + 3 dokumen loginLookup dalam satu batch.
-  /// Jika batch gagal → rollback: hapus user Auth.
+  // ─── Daftar Pasien ────────────────────────────────────────────────
+  /// Simpan profil pasien baru ke `users/{uid}` dan dokumen `loginLookup`.
   Future<void> createPatient({
     required AppUser user,
     required User firebaseUser,
   }) async {
-    final batch = _db.batch();
     final ts = FieldValue.serverTimestamp();
     final data = <String, dynamic>{
       ...user.toMap(),
@@ -64,38 +62,40 @@ class UserRepository {
       'updatedAt': ts,
     };
 
-    // 1. Dokumen profil di users/{uid}
-    batch.set(_db.collection('users').doc(user.uid), data);
+    // 1. Simpan dokumen profil utama di users/{uid} terlebih dahulu
+    final userRef = _db.collection('users').doc(user.uid);
+    final existingUser = await userRef.get();
+    if (existingUser.exists) {
+      await userRef.update(<String, dynamic>{
+        ...user.toMap(),
+        'updatedAt': ts,
+      });
+    } else {
+      await userRef.set(data);
+    }
 
-    // 2. loginLookup/{username}
+    // 2. Buat dokumen loginLookup (username, email, phoneNumber) jika belum ada
+    //    (aturan Firestore hanya mengizinkan create untuk non-admin, bukan update).
     final lookupData = <String, dynamic>{
       ...user.toLookupMap(),
       'createdAt': ts,
     };
-    batch.set(
-      _db.collection('loginLookup').doc(user.username.trim().toLowerCase()),
-      lookupData,
-    );
+    final keys = <String>[
+      user.username.trim().toLowerCase(),
+      user.email.trim().toLowerCase(),
+      if (user.phoneNumber.trim().isNotEmpty) user.phoneNumber.trim(),
+    ].where((k) => k.isNotEmpty).toSet();
 
-    // 3. loginLookup/{email}
-    batch.set(
-      _db.collection('loginLookup').doc(user.email.trim().toLowerCase()),
-      lookupData,
-    );
-
-    // 4. loginLookup/{phoneNumber} — hanya jika tidak kosong
-    if (user.phoneNumber.trim().isNotEmpty) {
-      batch.set(
-        _db.collection('loginLookup').doc(user.phoneNumber.trim()),
-        lookupData,
-      );
-    }
-
-    try {
-      await batch.commit();
-    } catch (e) {
-      debugPrint('❌ [UserRepository] Batch commit gagal, rollback Auth user: $e');
-      rethrow;
+    for (final key in keys) {
+      try {
+        final ref = _db.collection('loginLookup').doc(key);
+        final snap = await ref.get();
+        if (!snap.exists) {
+          await ref.set(lookupData);
+        }
+      } catch (e) {
+        debugPrint('⚠️ [UserRepository] loginLookup/$key dilewati: $e');
+      }
     }
   }
 

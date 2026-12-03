@@ -69,6 +69,9 @@ class AppUser {
   bool get isSatuSehatConnected =>
       (satusehatIhsNumber ?? '').trim().isNotEmpty;
 
+  bool get isSatuSehatLive =>
+      isSatuSehatConnected && (satusehatMode ?? '').toLowerCase() == 'live';
+
   const AppUser({
     required this.uid,
     required this.fullName,

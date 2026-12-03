@@ -49,6 +49,7 @@ class _AdminSatuSehatCheckSheetState extends State<AdminSatuSehatCheckSheet> {
   String? _errorMessage;
   SatuSehatSearchResult? _searchResult;
   String? _syncedIhsNumber;
+  String? _syncedMode;
 
   @override
   void initState() {
@@ -57,6 +58,7 @@ class _AdminSatuSehatCheckSheetState extends State<AdminSatuSehatCheckSheet> {
         SatuSehatService.normalizeGender(widget.patient.gender ?? '') ??
             'female';
     _syncedIhsNumber = widget.patient.satusehatIhsNumber;
+    _syncedMode = widget.patient.satusehatMode;
     // Langsung jalankan GET /Patient otomatis begitu Admin membuka sheet
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _runGetCheck();
@@ -77,16 +79,19 @@ class _AdminSatuSehatCheckSheetState extends State<AdminSatuSehatCheckSheet> {
         gender: _selectedGender,
       );
 
-      // Jika ditemukan di SATUSEHAT & akun Firestore pasien belum menyimpan IHS,
-      // otomatis simpan IHS Number-nya ke Firestore pasien.
-      if (result.patients.isNotEmpty &&
-          ((_syncedIhsNumber ?? '').trim().isEmpty)) {
+      // Jika ditemukan di SATUSEHAT & akun Firestore pasien belum menyimpan IHS
+      // atau sebelumnya masih menyimpan IHS simulasi, otomatis perbarui ke IHS Live.
+      final needsSave = result.patients.isNotEmpty &&
+          (((_syncedIhsNumber ?? '').trim().isEmpty) ||
+              (!result.isSimulation && (_syncedMode ?? '') != 'live'));
+      if (needsSave) {
         final matched = result.patients.first;
         await SatuSehatService.instance.savePatientLinkForUid(
           uid: widget.patient.uid,
           patient: matched,
         );
         _syncedIhsNumber = matched.ihsNumber;
+        _syncedMode = matched.sourceMode;
       }
 
       if (!mounted) return;
@@ -124,6 +129,7 @@ class _AdminSatuSehatCheckSheetState extends State<AdminSatuSehatCheckSheet> {
       if (!mounted) return;
       setState(() {
         _syncedIhsNumber = created.ihsNumber;
+        _syncedMode = created.patient.sourceMode;
         _isRegistering = false;
       });
       ScaffoldMessenger.of(context).showSnackBar(
@@ -350,15 +356,26 @@ class _AdminSatuSehatCheckSheetState extends State<AdminSatuSehatCheckSheet> {
                               const SizedBox(height: 6),
                               Row(
                                 children: [
-                                  const Icon(Icons.verified_rounded,
-                                      size: 14, color: _darkTeal),
+                                  Icon(
+                                    (_syncedMode ?? '').toLowerCase() == 'live'
+                                        ? Icons.verified_rounded
+                                        : Icons.science_outlined,
+                                    size: 14,
+                                    color: (_syncedMode ?? '').toLowerCase() == 'live'
+                                        ? _darkTeal
+                                        : const Color(0xFFB45309),
+                                  ),
                                   const SizedBox(width: 5),
                                   Text(
-                                    'IHS Tersimpan: $_syncedIhsNumber',
+                                    (_syncedMode ?? '').toLowerCase() == 'live'
+                                        ? 'IHS Live Tersimpan: $_syncedIhsNumber'
+                                        : 'IHS Simulasi (Belum Live): $_syncedIhsNumber',
                                     style: GoogleFonts.poppins(
                                       fontSize: 11.5,
                                       fontWeight: FontWeight.w700,
-                                      color: _darkTeal,
+                                      color: (_syncedMode ?? '').toLowerCase() == 'live'
+                                          ? _darkTeal
+                                          : const Color(0xFFB45309),
                                     ),
                                   ),
                                 ],

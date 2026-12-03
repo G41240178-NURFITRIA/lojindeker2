@@ -1442,39 +1442,51 @@ class _KelolaPenggunaModalContentState extends State<_KelolaPenggunaModalContent
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                       decoration: BoxDecoration(
-                        color: patient.isSatuSehatConnected
+                        color: patient.isSatuSehatLive
                             ? const Color(0xFFE0F2F1)
-                            : const Color(0xFFF5F5F5),
+                            : (patient.isSatuSehatConnected
+                                ? const Color(0xFFFFF8E1)
+                                : const Color(0xFFF5F5F5)),
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(
-                          color: patient.isSatuSehatConnected
+                          color: patient.isSatuSehatLive
                               ? const Color(0xFF00897B).withValues(alpha: 0.4)
-                              : Colors.grey.shade300,
+                              : (patient.isSatuSehatConnected
+                                  ? const Color(0xFFFFCA28)
+                                  : Colors.grey.shade300),
                         ),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            patient.isSatuSehatConnected
+                            patient.isSatuSehatLive
                                 ? Icons.verified_rounded
-                                : Icons.sync_problem_rounded,
+                                : (patient.isSatuSehatConnected
+                                    ? Icons.science_outlined
+                                    : Icons.sync_problem_rounded),
                             size: 12,
-                            color: patient.isSatuSehatConnected
+                            color: patient.isSatuSehatLive
                                 ? const Color(0xFF00695C)
-                                : const Color(0xFF757575),
+                                : (patient.isSatuSehatConnected
+                                    ? const Color(0xFFB45309)
+                                    : const Color(0xFF757575)),
                           ),
                           const SizedBox(width: 4),
                           Text(
-                            patient.isSatuSehatConnected
-                                ? 'SATUSEHAT • ${patient.satusehatIhsNumber}'
-                                : 'Belum Sinkron SATUSEHAT',
+                            patient.isSatuSehatLive
+                                ? 'SATUSEHAT Live • ${patient.satusehatIhsNumber}'
+                                : (patient.isSatuSehatConnected
+                                    ? 'Simulasi • ${patient.satusehatIhsNumber}'
+                                    : 'Belum Sinkron SATUSEHAT'),
                             style: GoogleFonts.poppins(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w600,
-                              color: patient.isSatuSehatConnected
+                              color: patient.isSatuSehatLive
                                   ? const Color(0xFF00695C)
-                                  : const Color(0xFF757575),
+                                  : (patient.isSatuSehatConnected
+                                      ? const Color(0xFFB45309)
+                                      : const Color(0xFF757575)),
                             ),
                           ),
                         ],
