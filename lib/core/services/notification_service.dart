@@ -115,7 +115,7 @@ class NotificationService {
 
   /// Minta izin notifikasi secara eksplisit pada Android 13+ (POST_NOTIFICATIONS)
   Future<bool?> requestPermission() async {
-    if (kIsWeb) return true;
+    if (kIsWeb) return false;
     await init();
     try {
       if (Platform.isAndroid) {

@@ -21,11 +21,7 @@ import 'services/auth_service.dart';
 import 'services/user_repository.dart';
 
 /// AuthGate mengontrol aliran autentikasi aplikasi berdasarkan status login
-/// FirebaseAuth, pemeriksaan timeout cold start, dan role pengguna di Firestore.
-///
-/// Seluruh listener auth dan pemuatan profil dikelola di state (bukan dibuat ulang
-/// di dalam `build()`), sehingga rebuild akibat pemuatan font, resize layar, atau
-/// pembaruan MediaQuery tidak akan pernah memicu layar putih / blink ulang.
+/// FirebaseAuth, pemeriksaan timeout cold start, status signup, dan role di Firestore.
 class AuthGate extends StatefulWidget {
   const AuthGate({super.key});
 
@@ -47,13 +43,23 @@ class _AuthGateState extends State<AuthGate> {
   @override
   void initState() {
     super.initState();
+    AuthService.instance.isSigningUpNotifier.addListener(_onSignUpStateChanged);
     _initAuthFlow();
   }
 
   @override
   void dispose() {
+    AuthService.instance.isSigningUpNotifier
+        .removeListener(_onSignUpStateChanged);
     _authSubscription?.cancel();
     super.dispose();
+  }
+
+  void _onSignUpStateChanged() {
+    if (!mounted) return;
+    if (!AuthService.instance.isSigningUp && Firebase.apps.isNotEmpty) {
+      _handleAuthStateChanged(FirebaseAuth.instance.currentUser);
+    }
   }
 
   void _initAuthFlow() {
@@ -80,6 +86,12 @@ class _AuthGateState extends State<AuthGate> {
 
   Future<void> _handleAuthStateChanged(User? user) async {
     final int gen = ++_resolveGeneration;
+
+    // Jangan jalankan findByUid / auto-signOut saat registrasi pasien baru
+    // sedang menulis dokumen Firestore.
+    if (AuthService.instance.isSigningUp) {
+      return;
+    }
 
     // 1. Jika tidak ada user login
     if (user == null) {
@@ -137,6 +149,7 @@ class _AuthGateState extends State<AuthGate> {
     }
 
     if (!mounted || gen != _resolveGeneration) return;
+    if (AuthService.instance.isSigningUp) return;
 
     // UID tidak ditemukan di admins, doctors, maupun users
     if (appUser == null) {
@@ -164,7 +177,7 @@ class _AuthGateState extends State<AuthGate> {
       return;
     }
 
-    // 5. Aktifkan layanan sesuai role (di luar build() agar tidak pernah memicu setState during build)
+    // 5. Aktifkan layanan sesuai role di luar build()
     _startServicesForUser(appUser);
 
     if (!mounted || gen != _resolveGeneration) return;
@@ -264,8 +277,8 @@ class _AuthGateState extends State<AuthGate> {
     );
   }
 
-  Widget _buildResolvedScreen() {
-    if (_isResolvingInitial) {
+  Widget _buildResolvedScreen(bool isSigningUp) {
+    if (_isResolvingInitial || isSigningUp) {
       return _buildBrandedLoadingScreen();
     }
 
@@ -297,11 +310,11 @@ class _AuthGateState extends State<AuthGate> {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 220),
-      switchInCurve: Curves.easeOut,
-      switchOutCurve: Curves.easeIn,
-      child: _buildResolvedScreen(),
+    return ValueListenableBuilder<bool>(
+      valueListenable: AuthService.instance.isSigningUpNotifier,
+      builder: (context, isSigningUp, _) {
+        return _buildResolvedScreen(isSigningUp);
+      },
     );
   }
 }
