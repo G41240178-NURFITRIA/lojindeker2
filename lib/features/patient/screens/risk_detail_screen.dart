@@ -71,7 +71,7 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
         if (nb != null) {
           if (nb.isDiabetes) {
             status = 'Tinggi';
-          } else if (nb.isPrediabetes || nb.probabilitasRisikoTotal >= 0.30) {
+          } else if (nb.isPrediabetes) {
             status = 'Sedang';
           } else {
             status = 'Rendah';
@@ -112,7 +112,7 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
   /// Hitung total skor risiko diabetes (rentang 0 - 100)
   int get calculatedScore {
     if (widget.hasilPrediksiNb != null) {
-      return (widget.hasilPrediksiNb!.probabilitasDiabetes * 100)
+      return (widget.hasilPrediksiNb!.skorRisiko * 100)
           .round()
           .clamp(0, 100);
     }
@@ -168,12 +168,10 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
         notifBorderColor = const Color(0xFFFFCDD2);
         notifIconColor = const Color(0xFFC62828);
         notifTextColor = const Color(0xFFB71C1C);
-      } else if (nb.isPrediabetes || nb.probabilitasRisikoTotal >= 0.30) {
-        riskTitle = nb.isPrediabetes
-            ? 'Risiko Sedang — Prediabetes ($prePersen%) : '
-            : 'Perlu Waspada — Risiko Gabungan ${(nb.probabilitasRisikoTotal * 100).toStringAsFixed(1)}% : ';
+      } else if (nb.isPrediabetes) {
+        riskTitle = 'Risiko Sedang — Prediabetes ($prePersen%) : ';
         riskDescription =
-            'Terdapat faktor risiko yang perlu diperhatikan. Perbaiki pola makan, kontrol tekanan darah & kolesterol, serta rutin berolahraga.';
+            'Hasil skrining menunjukkan indikasi Prediabetes. Perbaiki pola makan, kontrol tekanan darah & kolesterol, serta rutin berolahraga.';
         notifBgColor = const Color(0xFFFFF3E0);
         notifBorderColor = const Color(0xFFFFE0B2);
         notifIconColor = const Color(0xFFE65100);
@@ -287,7 +285,7 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
   }) {
     final nb = widget.hasilPrediksiNb;
     final double markerPercent = nb != null
-        ? nb.probabilitasDiabetes.clamp(0.0, 1.0)
+        ? nb.skorRisiko.clamp(0.0, 1.0)
         : (score / 100.0).clamp(0.0, 1.0);
 
     return Container(
@@ -316,8 +314,7 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
                     ? nb.isDiabetes
                     : (hasilPrediksiApi ?? '').toLowerCase() == 'diabetes';
                 final bool isPre = nb != null
-                    ? (nb.isPrediabetes ||
-                        (!isDm && nb.probabilitasRisikoTotal >= 0.30))
+                    ? nb.isPrediabetes
                     : (hasilPrediksiApi ?? '')
                         .toLowerCase()
                         .contains('prediabetes');
@@ -380,7 +377,7 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
             const SizedBox(height: 12),
           ],
           Text(
-            nb != null ? 'Probabilitas Diabetes' : 'Skor Risiko Saat Ini',
+            'Skor Risiko Saat Ini',
             style: GoogleFonts.poppins(
               fontSize: 13.5,
               fontWeight: FontWeight.w500,
@@ -390,9 +387,7 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
           const SizedBox(height: 6),
 
           Text(
-            nb != null
-                ? '${(nb.probabilitasDiabetes * 100).toStringAsFixed(1)}% ($score / 100)'
-                : '$score / 100',
+            '$score / 100',
             style: GoogleFonts.poppins(
               fontSize: 24,
               fontWeight: FontWeight.w700,
@@ -410,6 +405,7 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
                     percent: nb.probabilitasTidakDiabetes * 100,
                     color: const Color(0xFF2E7D32),
                     bgColor: const Color(0xFFE8F5E9),
+                    isSelected: nb.isTidakDiabetes,
                   ),
                 ),
                 const SizedBox(width: 6),
@@ -419,6 +415,7 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
                     percent: nb.probabilitasPrediabetes * 100,
                     color: const Color(0xFFE65100),
                     bgColor: const Color(0xFFFFF3E0),
+                    isSelected: nb.isPrediabetes,
                   ),
                 ),
                 const SizedBox(width: 6),
@@ -428,6 +425,7 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
                     percent: nb.probabilitasDiabetes * 100,
                     color: const Color(0xFFC62828),
                     bgColor: const Color(0xFFFFEBEE),
+                    isSelected: nb.isDiabetes,
                   ),
                 ),
               ],
@@ -622,12 +620,14 @@ class _RiskDetailScreenState extends State<RiskDetailScreen> {
     required double percent,
     required Color color,
     required Color bgColor,
+    bool isSelected = false,
   }) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
       decoration: BoxDecoration(
         color: bgColor,
         borderRadius: BorderRadius.circular(10),
+        border: isSelected ? Border.all(color: color, width: 1.5) : null,
       ),
       child: Column(
         children: [

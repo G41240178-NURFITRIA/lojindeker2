@@ -378,4 +378,69 @@ void main() {
       );
     });
   });
+
+  group('4. Validasi Mode Prior Seimbang (Tidak diabetes, Prediabetes, Diabetes)', () {
+    test('Dewasa muda sehat tetap diprediksi Tidak diabetes dengan skor rendah', () {
+      final hasil = model.prediksi({
+        'Tekanan_Darah_Tinggi': 'Tidak',
+        'Kolesterol_Tinggi': 'Tidak',
+        'Perokok': 'Tidak',
+        'Stroke': 'Tidak',
+        'Penyakit_Jantung': 'Tidak',
+        'Aktivitas_Fisik': 'Ya',
+        'Konsumsi_Buah': 'Ya',
+        'Konsumsi_Sayur': 'Ya',
+        'Alkohol_Berat': 'Tidak',
+        'Jenis_Kelamin': 'Perempuan',
+        'Kelompok_Usia': '18–24 tahun',
+        'BMI_Kategori': 'Normal',
+      }, gunakanPriorSeimbang: true);
+
+      expect(hasil.kelas, 'Tidak diabetes');
+      expect(hasil.isTidakDiabetes, isTrue);
+      expect(hasil.skorRisiko, lessThan(0.20));
+    });
+
+    test('Profil risiko menengah (T05) terdeteksi Prediabetes dengan skor sedang', () {
+      final hasil = model.prediksi({
+        'Tekanan_Darah_Tinggi': 'Ya',
+        'Kolesterol_Tinggi': 'Ya',
+        'Perokok': 'Tidak',
+        'Stroke': 'Tidak',
+        'Penyakit_Jantung': 'Tidak',
+        'Aktivitas_Fisik': 'Ya',
+        'Konsumsi_Buah': 'Ya',
+        'Konsumsi_Sayur': 'Ya',
+        'Alkohol_Berat': 'Tidak',
+        'Jenis_Kelamin': 'Laki-laki',
+        'Kelompok_Usia': '50–54 tahun',
+        'BMI_Kategori': 'Overweight',
+      }, gunakanPriorSeimbang: true);
+
+      expect(hasil.kelas, 'Prediabetes');
+      expect(hasil.isPrediabetes, isTrue);
+      expect(hasil.skorRisiko, inInclusiveRange(0.40, 0.65));
+    });
+
+    test('Profil risiko tinggi (T06: Hipertensi + Kolesterol + Obesitas I) terdeteksi Diabetes', () {
+      final hasil = model.prediksi({
+        'Tekanan_Darah_Tinggi': 'Ya',
+        'Kolesterol_Tinggi': 'Ya',
+        'Perokok': 'Tidak',
+        'Stroke': 'Tidak',
+        'Penyakit_Jantung': 'Tidak',
+        'Aktivitas_Fisik': 'Tidak',
+        'Konsumsi_Buah': 'Ya',
+        'Konsumsi_Sayur': 'Ya',
+        'Alkohol_Berat': 'Tidak',
+        'Jenis_Kelamin': 'Perempuan',
+        'Kelompok_Usia': '55–59 tahun',
+        'BMI_Kategori': 'Obesitas I',
+      }, gunakanPriorSeimbang: true);
+
+      expect(hasil.kelas, 'Diabetes');
+      expect(hasil.isDiabetes, isTrue);
+      expect(hasil.skorRisiko, greaterThanOrEqualTo(0.65));
+    });
+  });
 }

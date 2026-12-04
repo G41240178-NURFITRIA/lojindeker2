@@ -12,7 +12,7 @@ HasilImt hitungImt(double bbKg, double tbCm) {
     throw ArgumentError('Berat dan tinggi badan harus lebih dari 0');
   }
   final m = tbCm / 100;
-  final imt = bbKg / (m * m);
+  final imt = double.parse((bbKg / (m * m)).toStringAsFixed(1));
   String kat;
   if (imt < 18.5) {
     kat = 'Kurus';
@@ -27,7 +27,7 @@ HasilImt hitungImt(double bbKg, double tbCm) {
   } else {
     kat = 'Obesitas III';
   }
-  return HasilImt(double.parse(imt.toStringAsFixed(1)), kat);
+  return HasilImt(imt, kat);
 }
 
 /// Umur asli (tahun penuh) dari tanggal lahir.

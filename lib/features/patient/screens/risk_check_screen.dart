@@ -741,7 +741,9 @@ class _RiskCheckScreenState extends State<RiskCheckScreen> {
         'BMI_Kategori': hasilImt.kategori,
       };
 
-      final hasil = _nbModel!.prediksi(input);
+      // Gunakan prior seimbang agar kelas Prediabetes & Diabetes tidak tenggelam
+      // oleh ketimpangan prior dataset BRFSS (84.2% Tidak diabetes vs 1.8% Prediabetes).
+      final hasil = _nbModel!.prediksi(input, gunakanPriorSeimbang: true);
 
       if (!mounted) return;
 

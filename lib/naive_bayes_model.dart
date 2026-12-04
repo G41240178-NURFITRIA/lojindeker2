@@ -23,6 +23,10 @@ class HasilPrediksi {
   double get probabilitasRisikoTotal =>
       (probabilitasPrediabetes + probabilitasDiabetes).clamp(0.0, 1.0);
 
+  /// Skor risiko terkalibrasi (0.0 - 1.0): Tidak diabetes = 0, Prediabetes = 0.5, Diabetes = 1.0
+  double get skorRisiko =>
+      (0.5 * probabilitasPrediabetes + probabilitasDiabetes).clamp(0.0, 1.0);
+
   bool get isTidakDiabetes => kelas == 'Tidak diabetes';
   bool get isPrediabetes => kelas == 'Prediabetes';
   bool get isDiabetes => kelas == 'Diabetes';
@@ -81,8 +85,18 @@ class NaiveBayesModel {
   /// Tekanan_Darah_Tinggi, Kolesterol_Tinggi, Perokok, Stroke, Penyakit_Jantung,
   /// Aktivitas_Fisik, Konsumsi_Buah, Konsumsi_Sayur, Alkohol_Berat,
   /// Jenis_Kelamin, Kelompok_Usia, BMI_Kategori.
-  HasilPrediksi prediksi(Map<String, String> input) {
-    final skor = List<double>.from(logPrior);
+  ///
+  /// Jika [gunakanPriorSeimbang] = true (setara `CategoricalNB(fit_prior=False)`),
+  /// ketiga kelas memakai prior seimbang (1/3) agar kelas minoritas (Prediabetes 1.8%
+  /// dan Diabetes 13.9% pada dataset BRFSS yang timpang) tidak tenggelam oleh
+  /// mayoritas kelas Tidak diabetes (84.2%).
+  HasilPrediksi prediksi(
+    Map<String, String> input, {
+    bool gunakanPriorSeimbang = false,
+  }) {
+    final skor = gunakanPriorSeimbang
+        ? List<double>.filled(kelas.length, 0.0)
+        : List<double>.from(logPrior);
 
     for (final f in fitur) {
       final nilai = input[f];
